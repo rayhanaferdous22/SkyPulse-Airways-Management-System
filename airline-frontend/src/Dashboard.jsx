@@ -120,6 +120,10 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     })}`;
   };
 
+  // Dynamic Pricing Helper
+  const getEconomyPrice = (flight) =>
+    Number(flight?.pricing?.dynamic_price ?? flight?.price ?? 0);
+
   // Fetch Dynamic Airports from Backend (18.11.2026)
   const fetchAirports = async () => {
     try {
@@ -407,6 +411,9 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
       const res = await api.get(`/flights/${flight.id}/seats`);
       if (res.data.status) {
         setSeats(res.data.seats);
+        if (res.data.flight) {
+          setSelectedFlight(res.data.flight);
+        }
       } else {
         setSeatError(res.data.message || 'Could not load seats.');
       }
@@ -461,9 +468,9 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
 
   const calculateSeatSubtotal = () => {
     if (!selectedFlight) return 0;
-    const base = Number(selectedFlight.price);
-    const business = Number(selectedFlight.business_price || Math.round(base * 1.6));
-    const first = Number(selectedFlight.first_class_price || Math.round(base * 2.4));
+    const base = getEconomyPrice(selectedFlight);
+    const business = Math.round(base * 1.6);
+    const first = Math.round(base * 2.4);
     return selectedSeatIds.reduce((sum, id) => {
       const seat = seats.find((s) => s.id === id);
       if (!seat) return sum;
@@ -978,10 +985,43 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                   </div>
 
                   <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: '0.78rem', color: palette.textSecondary }}>Economy Starting From</div>
-                    <div style={{ fontSize: '1.45rem', fontWeight: '900', color: palette.priceAccent }}>
-                      {formatPrice(flight.price)}
+                    {/* Dynamic Pricing Badge */}
+                    {flight.pricing?.badge && (
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          marginBottom: '6px',
+                          padding: '3px 10px',
+                          borderRadius: '999px',
+                          fontSize: '0.72rem',
+                          fontWeight: '800',
+                          backgroundColor: flight.pricing.is_discount
+                            ? 'rgba(16, 185, 129, 0.2)'
+                            : 'rgba(245, 158, 11, 0.2)',
+                          color: flight.pricing.is_discount ? '#10b981' : '#f59e0b',
+                          border: `1px solid ${flight.pricing.is_discount ? '#10b981' : '#f59e0b'}`,
+                        }}
+                      >
+                        {flight.pricing.is_discount ? '🔥 ' : '⚡ '}
+                        {flight.pricing.badge}
+                      </span>
+                    )}
+
+                    <div style={{ fontSize: '0.78rem', color: palette.textSecondary }}>
+                      Economy Starting From
                     </div>
+
+                    <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: '8px' }}>
+                      {flight.pricing && flight.pricing.base_price !== flight.pricing.dynamic_price && (
+                        <span style={{ fontSize: '0.95rem', color: '#94a3b8', textDecoration: 'line-through' }}>
+                          {formatPrice(flight.pricing.base_price)}
+                        </span>
+                      )}
+                      <div style={{ fontSize: '1.45rem', fontWeight: '900', color: palette.priceAccent }}>
+                        {formatPrice(getEconomyPrice(flight))}
+                      </div>
+                    </div>
+
                     <div style={{ fontSize: '0.8rem', marginBottom: '10px', color: Number(flight.available_seats) <= 5 ? '#ef4444' : '#10b981', fontWeight: '700' }}>
                       {flight.available_seats} Seats Left
                     </div>
@@ -1376,9 +1416,10 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                             const leftSeats = row.slice(0, 3);
                             const rightSeats = row.slice(3, 6);
                             const isBusiness = rIdx === 0;
+                            const economyLive = getEconomyPrice(selectedFlight);
                             const rowPrice = isBusiness
-                              ? Number(selectedFlight.business_price || Math.round(Number(selectedFlight.price) * 1.6))
-                              : Number(selectedFlight.price);
+                              ? Math.round(economyLive * 1.6)
+                              : economyLive;
 
                             return (
                               <div key={rIdx}>
