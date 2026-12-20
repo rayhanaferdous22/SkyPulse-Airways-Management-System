@@ -1,0 +1,1729 @@
+import { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import api from './api';
+import AccountDrawer from './AccountDrawer';
+
+const AIRPORTS = [
+  "Dhaka (DAC)",
+  "Cox's Bazar (CXB)",
+  "Sylhet (ZYL)",
+  "Chattogram (CGP)",
+  "Jashore (JSR)",
+  "Saidpur (SPD)",
+  "Rajshahi (RJH)",
+  "Barishal (BZL)",
+  "Dubai (DXB)",
+  "Singapore (SIN)",
+  "Kuala Lumpur (KUL)",
+  "London (LHR)",
+  "Doha (DOH)",
+  "Bangkok (BKK)",
+  "Kolkata (CCU)",
+  "Riyadh (RUH)",
+  "Jeddah (JED)",
+  "Toronto (YYZ)",
+  "New York (JFK)",
+  "Tokyo (HND)"
+];
+
+const CURRENCIES = {
+  BDT: { symbol: '৳', rate: 1, label: 'BDT (৳)' },
+  USD: { symbol: '$', rate: 0.0084, label: 'USD ($)' },
+  EUR: { symbol: '€', rate: 0.0078, label: 'EUR (€)' },
+  GBP: { symbol: '£', rate: 0.0066, label: 'GBP (£)' },
+  AED: { symbol: 'AED ', rate: 0.031, label: 'AED' },
+  SAR: { symbol: 'SAR ', rate: 0.0315, label: 'SAR' },
+};
+
+const BAGGAGE_OPTIONS = [
+  { id: '20kg Standard', label: '20kg Standard (Included)', fee: 0 },
+  { id: '30kg Extra (+10kg)', label: '30kg Extra (+10kg)', fee: 1500 },
+  { id: '40kg Heavy (+20kg)', label: '40kg Heavy (+20kg)', fee: 2800 },
+];
+
+export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout }) {
+  const [activeTab, setActiveTab] = useState('search');
+  const [currency, setCurrency] = useState('BDT');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  // Dynamic Airports State (18.11.2026)
+  const [dynamicAirports, setDynamicAirports] = useState(AIRPORTS);
+
+  // Flight Search States
+  const [origin, setOrigin] = useState('');
+  const [destination, setDestination] = useState('');
+  const [date, setDate] = useState('');
+  const [routeType, setRouteType] = useState('all');
+  const [flights, setFlights] = useState([]);
+  const [loading, setLoading] = useState(false);
+
+  // Seat Selection & 2-Step Checkout Modal States (13.11.2026)
+  const [selectedFlight, setSelectedFlight] = useState(null);
+  const [checkoutStep, setCheckoutStep] = useState('seats');
+  const [seats, setSeats] = useState([]);
+  const [selectedSeatIds, setSelectedSeatIds] = useState([]);
+  const [seatLoading, setSeatLoading] = useState(false);
+  const [bookingLoading, setBookingLoading] = useState(false);
+  const [passengerName, setPassengerName] = useState(user?.name || '');
+  const [passengerEmail, setPassengerEmail] = useState(user?.email || '');
+  const [passportNid, setPassportNid] = useState('');
+  const [passengerPhone, setPassengerPhone] = useState(user?.phone || '');
+  const [emergencyContact, setEmergencyContact] = useState('');
+  const [seatError, setSeatError] = useState('');
+
+  // Optional Add-ons
+  const [selectedBaggage, setSelectedBaggage] = useState(BAGGAGE_OPTIONS[0]);
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState(null);
+  const [promoMessage, setPromoMessage] = useState('');
+
+  // Payment Gateway States
+  const [paymentMethod, setPaymentMethod] = useState('Card');
+  const [cardNumber, setCardNumber] = useState('');
+  const [cardHolder, setCardHolder] = useState(user?.name || '');
+  const [cardExpiry, setCardExpiry] = useState('');
+  const [cardCvv, setCardCvv] = useState('');
+  const [mobileWallet, setMobileWallet] = useState('bKash');
+  const [mobileNumber, setMobileNumber] = useState(user?.phone || '');
+  const [mobilePin, setMobilePin] = useState('');
+  const [bankName, setBankName] = useState('BRAC Bank PLC');
+  const [bankAccount, setBankAccount] = useState('');
+
+  // My Bookings & Live Pop-up States (Holding + Admin Approval)
+  const [myBookings, setMyBookings] = useState([]);
+  const [bookingsLoading, setBookingsLoading] = useState(false);
+  const [cancellingId, setCancellingId] = useState(null);
+  const [cancelConfirmBooking, setCancelConfirmBooking] = useState(null);
+  const [statusPopup, setStatusPopup] = useState(null);
+  const prevStatusMapRef = useRef({});
+
+  const isLight = theme === 'light';
+
+  const palette = {
+    textPrimary: isLight ? '#0f172a' : '#f8fafc',
+    textSecondary: isLight ? '#334155' : '#cbd5e1',
+    headingAccent: isLight ? '#0c4a6e' : '#5eead4',
+    priceAccent: isLight ? '#0369a1' : '#38bdf8',
+    cardBg: isLight ? '#f8fafc' : '#0f172a',
+    cardBorder: isLight ? '1.5px solid #94a3b8' : '1px solid #334155',
+    subPanelBg: isLight ? '#e2e8f0' : '#1e293b',
+    subPanelBorder: isLight ? '1px solid #94a3b8' : '1px solid #334155',
+    modalBg: isLight ? '#f8fafc' : '#0b1324',
+  };
+
+  const formatPrice = (bdtAmount) => {
+    const selected = CURRENCIES[currency] || CURRENCIES.BDT;
+    const converted = Number(bdtAmount) * selected.rate;
+    return `${selected.symbol}${converted.toLocaleString(undefined, {
+      minimumFractionDigits: currency === 'BDT' ? 0 : 2,
+      maximumFractionDigits: currency === 'BDT' ? 0 : 2,
+    })}`;
+  };
+
+  // Fetch Dynamic Airports from Backend (18.11.2026)
+  const fetchAirports = async () => {
+    try {
+      const res = await api.get('/airports');
+      if (res.data?.status && Array.isArray(res.data.airports)) {
+        const formatted = res.data.airports.map((a) => `${a.city} (${a.code})`);
+        setDynamicAirports(Array.from(new Set([...AIRPORTS, ...formatted])));
+      }
+    } catch (error) {
+      console.error('Error fetching dynamic airports:', error);
+    }
+  };
+
+  const fetchFlights = async (searchParams = {}, showLoader = true) => {
+    if (showLoader) setLoading(true);
+    try {
+      const response = await api.get('/flights/search', { params: searchParams });
+      if (response.data.status) {
+        setFlights(response.data.flights);
+      }
+    } catch (error) {
+      console.error('Error fetching flights:', error);
+    } finally {
+      if (showLoader) setLoading(false);
+    }
+  };
+
+  // Search debounce + 8-second background sync for Flights & Airports
+  useEffect(() => {
+    fetchAirports();
+    const timer = setTimeout(() => {
+      fetchFlights({ origin, destination, date }, true);
+    }, 400);
+
+    const flightPoll = setInterval(() => {
+      fetchFlights({ origin, destination, date }, false);
+      fetchAirports();
+    }, 8000);
+
+    return () => {
+      clearTimeout(timer);
+      clearInterval(flightPoll);
+    };
+  }, [origin, destination, date]);
+
+  // Initial fetch + 8-second live status polling for Admin Refund Approval
+  useEffect(() => {
+    if (!user?.id) return;
+    fetchUserBookings(true);
+
+    const interval = setInterval(() => {
+      fetchUserBookings(false);
+    }, 8000);
+
+    return () => clearInterval(interval);
+  }, [user?.id]);
+
+  const fetchUserBookings = async (showLoader = true) => {
+    if (!user?.id) return;
+    if (showLoader) setBookingsLoading(true);
+    try {
+      const res = await api.get(`/users/${user.id}/bookings`);
+      if (res.data.status) {
+        const list = res.data.bookings || [];
+
+        list.forEach((b) => {
+          const prevStatus = prevStatusMapRef.current[b.id];
+          if (prevStatus === 'cancel_requested' && b.status === 'cancelled') {
+            setStatusPopup({
+              type: 'refunded',
+              title: 'Refund Approved & Processed!',
+              message: `Your cancellation request for PNR ${b.booking_reference} has been approved by Admin. ${formatPrice(b.total_price)} has been refunded to your payment method.`,
+            });
+            fetchFlights({ origin, destination, date }, false);
+          } else if (prevStatus === 'cancel_requested' && b.status === 'confirmed') {
+            setStatusPopup({
+              type: 'rejected',
+              title: 'Cancellation Request Declined',
+              message: `Admin has declined the cancellation request for PNR ${b.booking_reference}. Your ticket remains active and confirmed.`,
+            });
+          }
+          prevStatusMapRef.current[b.id] = b.status;
+        });
+
+        setMyBookings(list);
+      }
+    } catch (err) {
+      console.error('Failed to load bookings:', err);
+    } finally {
+      if (showLoader) setBookingsLoading(false);
+    }
+  };
+
+  const handleDownloadReceipt = (booking) => {
+    const printWindow = window.open('', '_blank', 'width=850,height=920');
+    if (!printWindow) {
+      alert('Please allow pop-ups in your browser to view and download the E-Ticket & Payment Receipt.');
+      return;
+    }
+
+    const isCancelled = booking.status === 'cancelled';
+    const isHolding = booking.status === 'cancel_requested';
+    const issuedDate = booking.created_at
+      ? new Date(booking.created_at).toLocaleString()
+      : new Date().toLocaleString();
+    const paidAmount = formatPrice(booking.total_price);
+    const qrPayload = encodeURIComponent(
+      `SKYPULSE|PNR:${booking.booking_reference}|FLIGHT:${booking.flight?.flight_number}|SEATS:${booking.seat_numbers}|STATUS:${booking.status.toUpperCase()}`
+    );
+    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${qrPayload}`;
+
+    const receiptHTML = `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <title>E-Ticket & Payment Receipt - ${booking.booking_reference}</title>
+        <style>
+          body { font-family: 'Segoe UI', Arial, sans-serif; background: #e2e8f0; color: #0f172a; margin: 0; padding: 28px; }
+          .ticket-container { max-width: 760px; margin: 0 auto; background: #ffffff; border-radius: 14px; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.15); border: 1px solid #94a3b8; }
+          .header { background: #0f172a; color: #ffffff; padding: 24px 32px; display: flex; justify-content: space-between; align-items: center; }
+          .brand { font-size: 22px; font-weight: 800; color: #5eead4; }
+          .sub-brand { font-size: 12px; color: #cbd5e1; margin-top: 3px; }
+          .pnr-box { text-align: right; }
+          .pnr-label { font-size: 11px; text-transform: uppercase; color: #94a3b8; }
+          .pnr-code { font-size: 20px; font-weight: 800; color: #ffffff; letter-spacing: 1.5px; }
+          .status-banner { padding: 10px 32px; font-size: 13px; font-weight: 700; display: flex; justify-content: space-between; background: ${isCancelled ? '#fee2e2' : isHolding ? '#fef3c7' : '#dcfce7'}; color: ${isCancelled ? '#991b1b' : isHolding ? '#92400e' : '#166534'}; border-bottom: 1px solid #cbd5e1; }
+          .section { padding: 22px 32px; border-bottom: 1px dashed #94a3b8; }
+          .section:last-child { border-bottom: none; }
+          .section-title { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #475569; font-weight: 700; margin-bottom: 12px; }
+          .route-row { display: flex; justify-content: space-between; align-items: center; background: #f1f5f9; padding: 16px 20px; border-radius: 10px; border: 1px solid #cbd5e1; }
+          .city { font-size: 19px; font-weight: 800; color: #0f172a; }
+          .flight-meta { text-align: center; font-size: 13px; color: #0369a1; font-weight: 700; }
+          .grid-qr { display: grid; grid-template-columns: 1fr auto; gap: 20px; align-items: center; }
+          .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+          .info-item label { display: block; font-size: 11px; color: #475569; text-transform: uppercase; margin-bottom: 2px; }
+          .info-item span { font-size: 14px; font-weight: 700; color: #0f172a; }
+          .receipt-table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+          .receipt-table td { padding: 8px 0; border-bottom: 1px solid #e2e8f0; font-size: 14px; }
+          .receipt-table tr:last-child td { border-bottom: none; font-size: 17px; font-weight: 800; color: #0f172a; padding-top: 12px; }
+          .footer { background: #f1f5f9; padding: 16px 32px; text-align: center; font-size: 12px; color: #475569; border-top: 1px solid #cbd5e1; }
+          .actions { text-align: center; margin-bottom: 18px; }
+          .print-btn { background: #0369a1; color: #fff; border: none; padding: 11px 26px; border-radius: 8px; font-size: 14px; font-weight: bold; cursor: pointer; }
+          @media print { .actions { display: none; } body { background: #fff; padding: 0; } .ticket-container { box-shadow: none; border: 1px solid #ccc; } }
+        </style>
+      </head>
+      <body>
+        <div class="actions">
+          <button class="print-btn" onclick="window.print()">🖨️ Print / Save as PDF</button>
+        </div>
+
+        <div class="ticket-container">
+          <div class="header">
+            <div>
+              <div class="brand">✈️ SKYPULSE AIRLINES</div>
+              <div class="sub-brand">Official Electronic Boarding Pass & Payment Receipt</div>
+            </div>
+            <div class="pnr-box">
+              <div class="pnr-label">Booking Reference (PNR)</div>
+              <div class="pnr-code">${booking.booking_reference}</div>
+            </div>
+          </div>
+
+          <div class="status-banner">
+            <span>TICKET STATUS: ${isHolding ? 'REFUND PENDING (HOLDING)' : booking.status.toUpperCase()}</span>
+            <span>PAYMENT STATUS: ${(booking.payment_status || 'PAID').toUpperCase()}</span>
+          </div>
+
+          <div class="section">
+            <div class="section-title">Flight Itinerary</div>
+            <div class="route-row">
+              <div>
+                <div style="font-size:11px; color:#475569;">ORIGIN</div>
+                <div class="city">${booking.flight?.origin || 'N/A'}</div>
+                <div style="font-size:13px; margin-top:4px;">Dep: <strong>${booking.flight?.departure_time || ''}</strong></div>
+              </div>
+              <div class="flight-meta">
+                <div>${booking.flight?.airline || ''}</div>
+                <div style="font-size:18px; margin:4px 0;">✈ ───────── ✈</div>
+                <div>Flight: ${booking.flight?.flight_number || ''}</div>
+              </div>
+              <div style="text-align:right;">
+                <div style="font-size:11px; color:#475569;">DESTINATION</div>
+                <div class="city">${booking.flight?.destination || 'N/A'}</div>
+                <div style="font-size:13px; margin-top:4px;">Arr: <strong>${booking.flight?.arrival_time || ''}</strong></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="section">
+            <div class="section-title">Passenger, Cabin & Gate Verification</div>
+            <div class="grid-qr">
+              <div class="grid-2">
+                <div class="info-item">
+                  <label>Passenger Name</label>
+                  <span>${booking.passenger_name}</span>
+                </div>
+                <div class="info-item">
+                  <label>Assigned Seat(s)</label>
+                  <span style="color:#0369a1; font-weight:800;">${booking.seat_numbers}</span>
+                </div>
+                <div class="info-item">
+                  <label>Passport / NID</label>
+                  <span>${booking.passport_nid || 'Verified at Check-in'}</span>
+                </div>
+                <div class="info-item">
+                  <label>Contact Phone</label>
+                  <span>${booking.passenger_phone || 'N/A'}</span>
+                </div>
+                <div class="info-item">
+                  <label>Baggage Allowance</label>
+                  <span>${booking.baggage_allowance || '20kg Standard'}</span>
+                </div>
+                <div class="info-item">
+                  <label>Issued Date</label>
+                  <span>${issuedDate}</span>
+                </div>
+              </div>
+              <div style="text-align:center; border:1px solid #cbd5e1; padding:8px; border-radius:8px;">
+                <img src="${qrUrl}" alt="Boarding QR" width="105" height="105" />
+                <div style="font-size:10px; color:#475569; margin-top:3px;">SCAN AT GATE</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="section">
+            <div class="section-title">Payment Slip & Transaction Summary</div>
+            <table class="receipt-table">
+              <tr>
+                <td>Transaction ID</td>
+                <td style="text-align:right; font-family:monospace; font-weight:700;">${booking.transaction_id || 'TXN-VERIFIED'}</td>
+              </tr>
+              <tr>
+                <td>Payment Method</td>
+                <td style="text-align:right; font-weight:600;">${booking.payment_method || 'Card'}</td>
+              </tr>
+              ${Number(booking.discount_amount) > 0 ? `
+              <tr>
+                <td>Promo Discount (${booking.promo_code})</td>
+                <td style="text-align:right; color:#059669; font-weight:700;">- ${formatPrice(booking.discount_amount)}</td>
+              </tr>` : ''}
+              <tr>
+                <td>${isCancelled ? 'Total Refunded Amount' : 'Total Amount Paid'}</td>
+                <td style="text-align:right; color:${isCancelled ? '#dc2626' : '#059669'};">${paidAmount}</td>
+              </tr>
+            </table>
+          </div>
+
+          <div class="footer">
+            Present this E-Ticket & QR Code with your Passport / NID (${booking.passport_nid || 'Photo ID'}) at check-in at least 2 hours prior to departure.
+          </div>
+        </div>
+      </body>
+      </html>
+    `;
+
+    printWindow.document.open();
+    printWindow.document.write(receiptHTML);
+    printWindow.document.close();
+  };
+
+  const openSeatModal = async (flight) => {
+    setSelectedFlight(flight);
+    setCheckoutStep('seats');
+    setSelectedSeatIds([]);
+    setSeatError('');
+    setSelectedBaggage(BAGGAGE_OPTIONS[0]);
+    setPromoInput('');
+    setAppliedPromo(null);
+    setPromoMessage('');
+    setPassengerName(user?.name || '');
+    setPassengerEmail(user?.email || '');
+    setPassportNid('');
+    setPassengerPhone(user?.phone || '');
+    setEmergencyContact('');
+    setCardHolder(user?.name || '');
+    setMobileNumber(user?.phone || '');
+    setCardNumber('');
+    setCardExpiry('');
+    setCardCvv('');
+    setMobilePin('');
+    setBankAccount('');
+    setSeatLoading(true);
+
+    try {
+      const res = await api.get(`/flights/${flight.id}/seats`);
+      if (res.data.status) {
+        setSeats(res.data.seats);
+      } else {
+        setSeatError(res.data.message || 'Could not load seats.');
+      }
+    } catch (err) {
+      setSeatError(err.response?.data?.message || 'Unable to load seat map.');
+    } finally {
+      setSeatLoading(false);
+    }
+  };
+
+  const closeSeatModal = async () => {
+    for (const seatId of selectedSeatIds) {
+      try {
+        await api.post(`/seats/${seatId}/lock`, { action: 'unlock' });
+      } catch (e) {}
+    }
+    setSelectedFlight(null);
+    setCheckoutStep('seats');
+    setSeats([]);
+    setSelectedSeatIds([]);
+    setSeatError('');
+  };
+
+  const handleSeatClick = async (seat) => {
+    setSeatError('');
+    const isAlreadySelected = selectedSeatIds.includes(seat.id);
+
+    if (seat.status === 'booked') return;
+    if (seat.status === 'locked' && !isAlreadySelected) {
+      setSeatError(`Seat ${seat.seat_number} is currently locked by another passenger.`);
+      return;
+    }
+
+    const action = isAlreadySelected ? 'unlock' : 'lock';
+
+    try {
+      const res = await api.post(`/seats/${seat.id}/lock`, { action });
+      if (res.data.status) {
+        const updatedSeat = res.data.seat;
+        setSeats((prev) => prev.map((s) => (s.id === seat.id ? updatedSeat : s)));
+
+        if (action === 'lock') {
+          setSelectedSeatIds((prev) => [...prev, seat.id]);
+        } else {
+          setSelectedSeatIds((prev) => prev.filter((id) => id !== seat.id));
+        }
+      }
+    } catch (err) {
+      setSeatError(err.response?.data?.message || 'Could not update seat lock.');
+    }
+  };
+
+  const calculateSeatSubtotal = () => {
+    if (!selectedFlight) return 0;
+    const base = Number(selectedFlight.price);
+    const business = Number(selectedFlight.business_price || Math.round(base * 1.6));
+    const first = Number(selectedFlight.first_class_price || Math.round(base * 2.4));
+    return selectedSeatIds.reduce((sum, id) => {
+      const seat = seats.find((s) => s.id === id);
+      if (!seat) return sum;
+      if (seat.class === 'first') return sum + first;
+      if (seat.class === 'business') return sum + business;
+      return sum + base;
+    }, 0);
+  };
+
+  const calculateSubTotalWithBaggage = () => {
+    return calculateSeatSubtotal() + Number(selectedBaggage?.fee || 0);
+  };
+
+  const calculateDiscount = () => {
+    if (!appliedPromo) return 0;
+    const sub = calculateSubTotalWithBaggage();
+    if (appliedPromo.code === 'SKYPULSE10') return Math.round(sub * 0.1);
+    if (appliedPromo.code === 'FLY500') return Math.min(500, sub);
+    return 0;
+  };
+
+  const calculateFinalTotal = () => {
+    return Math.max(0, calculateSubTotalWithBaggage() - calculateDiscount());
+  };
+
+  const handleApplyPromo = () => {
+    const code = promoInput.trim().toUpperCase();
+    if (!code) {
+      setAppliedPromo(null);
+      setPromoMessage('⚠️ Please enter a promo code first.');
+      return;
+    }
+    if (code === 'SKYPULSE10') {
+      setAppliedPromo({ code: 'SKYPULSE10', label: '10% Off' });
+      setPromoMessage('✅ Promo SKYPULSE10 applied! You saved 10%.');
+    } else if (code === 'FLY500') {
+      setAppliedPromo({ code: 'FLY500', label: '৳500 Off' });
+      setPromoMessage('✅ Promo FLY500 applied! ৳500 deducted from bill.');
+    } else {
+      setAppliedPromo(null);
+      setPromoMessage('❌ Invalid promo code. Available: SKYPULSE10 or FLY500');
+    }
+  };
+
+  const handleRemovePromo = () => {
+    setAppliedPromo(null);
+    setPromoInput('');
+    setPromoMessage('');
+  };
+
+  const handleProceedToPayment = (e) => {
+    e.preventDefault();
+    if (selectedSeatIds.length === 0) {
+      setSeatError('Please select at least one seat before proceeding to payment.');
+      return;
+    }
+    if (!passportNid.trim() || !passengerPhone.trim() || !emergencyContact.trim()) {
+      setSeatError('Please fill in Passport/NID, Contact Number, and Emergency Contact details.');
+      return;
+    }
+    setSeatError('');
+    setCheckoutStep('payment');
+  };
+
+  const handleCardNumberChange = (val) => {
+    const digits = val.replace(/\D/g, '').slice(0, 16);
+    const formatted = digits.replace(/(\d{4})(?=\d)/g, '$1 ');
+    setCardNumber(formatted);
+  };
+
+  const handleExpiryChange = (val) => {
+    const digits = val.replace(/\D/g, '').slice(0, 4);
+    if (digits.length >= 3) {
+      setCardExpiry(`${digits.slice(0, 2)}/${digits.slice(2)}`);
+    } else {
+      setCardExpiry(digits);
+    }
+  };
+
+  const handleProcessPaymentAndBook = async (e) => {
+    e.preventDefault();
+    setSeatError('');
+
+    let finalMethod = paymentMethod;
+    let accountRef = '';
+
+    if (paymentMethod === 'Card') {
+      const rawCard = cardNumber.replace(/\s/g, '');
+      if (rawCard.length < 16) {
+        setSeatError('Please enter a valid 16-digit card number.');
+        return;
+      }
+      if (cardExpiry.length < 5 || cardCvv.length < 3) {
+        setSeatError('Please enter valid expiry date (MM/YY) and 3-digit CVV.');
+        return;
+      }
+      finalMethod = `Card (•••• ${rawCard.slice(-4)})`;
+      accountRef = rawCard.slice(-4);
+    } else if (paymentMethod === 'Mobile Banking') {
+      if (mobileNumber.replace(/\D/g, '').length < 11) {
+        setSeatError('Please enter a valid 11-digit mobile wallet number.');
+        return;
+      }
+      if (mobilePin.length < 4) {
+        setSeatError('Please enter your 4 or 5 digit wallet PIN.');
+        return;
+      }
+      finalMethod = `${mobileWallet} (${mobileNumber})`;
+      accountRef = mobileNumber;
+    } else if (paymentMethod === 'Bank Transfer') {
+      if (bankAccount.trim().length < 6) {
+        setSeatError('Please enter a valid bank account number.');
+        return;
+      }
+      finalMethod = `${bankName}`;
+      accountRef = bankAccount;
+    }
+
+    setBookingLoading(true);
+
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 900));
+
+      const res = await api.post('/bookings', {
+        user_id: user.id,
+        flight_id: selectedFlight.id,
+        seat_ids: selectedSeatIds,
+        passenger_name: passengerName,
+        passenger_email: passengerEmail,
+        passport_nid: passportNid,
+        passenger_phone: passengerPhone,
+        emergency_contact: emergencyContact,
+        baggage_allowance: selectedBaggage.id,
+        baggage_fee: selectedBaggage.fee,
+        promo_code: appliedPromo ? appliedPromo.code : null,
+        payment_method: finalMethod,
+        payment_account: accountRef,
+      });
+
+      if (res.data.status) {
+        const b = res.data.booking;
+        prevStatusMapRef.current[b.id] = 'confirmed';
+        setSelectedFlight(null);
+        setCheckoutStep('seats');
+        setSelectedSeatIds([]);
+        fetchFlights({ origin, destination, date }, false);
+        setActiveTab('bookings');
+        fetchUserBookings(true);
+      }
+    } catch (err) {
+      setSeatError(err.response?.data?.message || 'Payment authorization failed. Please try again.');
+    } finally {
+      setBookingLoading(false);
+    }
+  };
+
+  // Submit Cancellation Request -> Puts ticket into Holding State & shows Pop-up
+  const confirmCancelRequest = async () => {
+    if (!cancelConfirmBooking) return;
+    const target = cancelConfirmBooking;
+    setCancellingId(target.id);
+
+    try {
+      const res = await api.post(`/bookings/${target.id}/cancel`, {
+        user_id: user.id,
+      });
+
+      if (res.data.status) {
+        prevStatusMapRef.current[target.id] = 'cancel_requested';
+        setCancelConfirmBooking(null);
+        setStatusPopup({
+          type: 'holding',
+          title: 'Cancellation Request Sent (Holding State)',
+          message: `Your cancellation & refund request for PNR ${target.booking_reference} (${formatPrice(target.total_price)}) has been sent to Admin. Your ticket is currently in a Holding State until Admin approves the refund.`,
+        });
+        fetchUserBookings(false);
+      }
+    } catch (err) {
+      setCancelConfirmBooking(null);
+      alert(err.response?.data?.message || 'Failed to submit cancellation request.');
+    } finally {
+      setCancellingId(null);
+    }
+  };
+
+  const handleSwap = () => {
+    setOrigin(destination);
+    setDestination(origin);
+  };
+
+  const handleReset = () => {
+    setOrigin('');
+    setDestination('');
+    setDate('');
+    setRouteType('all');
+  };
+
+  const sameRouteWarning =
+    origin.trim() !== '' &&
+    destination.trim() !== '' &&
+    origin.trim().toLowerCase() === destination.trim().toLowerCase();
+
+  const filteredFlights = flights.filter((flight) => {
+    const isInternational = flight.airline.toLowerCase().includes('international');
+    if (routeType === 'domestic' && isInternational) return false;
+    if (routeType === 'international' && !isInternational) return false;
+    return true;
+  });
+
+  const seatRows = [1, 2, 3, 4].map((rowNum) =>
+    seats.filter((s) => s.seat_number.startsWith(String(rowNum)))
+  );
+
+  const initials = (user?.name || 'U')
+    .split(' ')
+    .map((n) => n[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2);
+
+  const holdingCount = myBookings.filter((b) => b.status === 'cancel_requested').length;
+
+  return (
+    <div style={{ width: '100%', maxWidth: '1050px', margin: '0 auto', color: palette.textPrimary }}>
+      {/* Top Navigation Tabs, Currency Switcher & Profile Avatar Pill */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setActiveTab('search')}
+            style={tabButtonStyle(activeTab === 'search', isLight)}
+          >
+            ✈️ Search & Book Flights
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('bookings')}
+            style={{
+              ...tabButtonStyle(activeTab === 'bookings', isLight),
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+            }}
+          >
+            <span>🎫 My Booked Tickets</span>
+            {holdingCount > 0 && (
+              <span style={{ background: '#f59e0b', color: '#fff', borderRadius: '999px', padding: '1px 8px', fontSize: '0.75rem', fontWeight: '800' }}>
+                {holdingCount} Holding
+              </span>
+            )}
+          </button>
+        </div>
+
+        {/* Right Controls: Currency Selector + Profile Avatar Pill */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            backgroundColor: isLight ? '#e2e8f0' : '#0f172a',
+            padding: '6px 14px',
+            borderRadius: '10px',
+            border: isLight ? '1.5px solid #94a3b8' : '1px solid rgba(94, 234, 212, 0.4)'
+          }}>
+            <span style={{ fontSize: '0.85rem' }}>💱</span>
+            <select
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value)}
+              style={{
+                backgroundColor: isLight ? '#ffffff' : '#1e293b',
+                color: isLight ? '#0f172a' : '#5eead4',
+                border: isLight ? '1px solid #94a3b8' : '1px solid rgba(94, 234, 212, 0.4)',
+                borderRadius: '6px',
+                padding: '5px 10px',
+                fontWeight: 'bold',
+                cursor: 'pointer',
+                outline: 'none'
+              }}
+            >
+              {Object.keys(CURRENCIES).map((code) => (
+                <option key={code} value={code}>
+                  {CURRENCIES[code].label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            title="Open Account & Security Center"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '10px',
+              backgroundColor: '#0f172a',
+              border: '1.5px solid #38bdf8',
+              borderRadius: '30px',
+              padding: '5px 14px 5px 6px',
+              color: '#ffffff',
+              cursor: 'pointer',
+            }}
+          >
+            {user?.avatar_url ? (
+              <img
+                src={user.avatar_url}
+                alt="Profile"
+                style={{ width: '32px', height: '32px', borderRadius: '50%', objectFit: 'cover', border: '1.5px solid #5eead4' }}
+              />
+            ) : (
+              <span style={{
+                width: '32px',
+                height: '32px',
+                borderRadius: '50%',
+                background: 'linear-gradient(135deg, #5eead4, #0284c7)',
+                color: '#0f172a',
+                fontWeight: 'bold',
+                fontSize: '0.82rem',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}>
+                {initials}
+              </span>
+            )}
+            <span style={{ fontWeight: '600', fontSize: '0.9rem' }}>
+              {user?.name?.split(' ')[0] || 'Account'}
+            </span>
+            <span style={{ fontSize: '0.75rem', color: '#5eead4' }}>▾</span>
+          </button>
+        </div>
+      </div>
+
+      {/* TAB 1: SEARCH & BOOK FLIGHTS */}
+      {activeTab === 'search' && (
+        <>
+          <div style={{
+            backgroundColor: palette.cardBg,
+            border: palette.cardBorder,
+            borderRadius: '16px',
+            padding: '25px',
+            marginBottom: '25px',
+            boxShadow: isLight ? '0 4px 18px rgba(15, 23, 42, 0.1)' : '0 8px 32px rgba(0, 0, 0, 0.4)'
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '18px' }}>
+              <h3 style={{ margin: 0, fontSize: '1.25rem', color: palette.headingAccent, fontWeight: '800' }}>
+                🌍 Any-Route & Any-Date Live Flight Search
+              </h3>
+
+              <div style={{ display: 'flex', gap: '8px' }}>
+                {['all', 'domestic', 'international'].map((type) => {
+                  const active = routeType === type;
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      onClick={() => setRouteType(type)}
+                      style={{
+                        padding: '6px 14px',
+                        borderRadius: '20px',
+                        border: active ? '2px solid #0284c7' : (isLight ? '1.5px solid #94a3b8' : '1px solid #475569'),
+                        backgroundColor: active ? '#0284c7' : (isLight ? '#e2e8f0' : '#1e293b'),
+                        color: active ? '#ffffff' : palette.textPrimary,
+                        fontWeight: 'bold',
+                        fontSize: '0.8rem',
+                        cursor: 'pointer',
+                        textTransform: 'capitalize'
+                      }}
+                    >
+                      {type === 'all' ? 'All Routes' : type}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <datalist id="airport-list">
+              {dynamicAirports.map((airport) => (
+                <option key={airport} value={airport} />
+              ))}
+            </datalist>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr 1fr auto', gap: '12px', alignItems: 'end' }}>
+              <div>
+                <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.85rem', fontWeight: '700', color: palette.textSecondary }}>
+                  🛫 From (Any Origin)
+                </label>
+                <input
+                  type="text"
+                  list="airport-list"
+                  placeholder="Pick or type any airport..."
+                  value={origin}
+                  onChange={(e) => setOrigin(e.target.value)}
+                  style={inputStyle(theme)}
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={handleSwap}
+                title="Swap Origin & Destination"
+                style={{
+                  height: '42px',
+                  width: '42px',
+                  borderRadius: '50%',
+                  border: '1.5px solid #0284c7',
+                  backgroundColor: isLight ? '#dbeafe' : '#1e293b',
+                  color: isLight ? '#0369a1' : '#38bdf8',
+                  fontSize: '1.1rem',
+                  fontWeight: 'bold',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                ⇄
+              </button>
+
+              <div>
+                <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.85rem', fontWeight: '700', color: palette.textSecondary }}>
+                  🛬 To (Any Destination)
+                </label>
+                <input
+                  type="text"
+                  list="airport-list"
+                  placeholder="Pick or type any airport..."
+                  value={destination}
+                  onChange={(e) => setDestination(e.target.value)}
+                  style={inputStyle(theme)}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.85rem', fontWeight: '700', color: palette.textSecondary }}>
+                  📅 Travel Date
+                </label>
+                <input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  style={inputStyle(theme)}
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={handleReset}
+                style={{
+                  height: '42px',
+                  padding: '0 16px',
+                  borderRadius: '8px',
+                  border: isLight ? '1.5px solid #94a3b8' : '1px solid #475569',
+                  backgroundColor: isLight ? '#e2e8f0' : '#1e293b',
+                  color: palette.textPrimary,
+                  fontWeight: 'bold',
+                  cursor: 'pointer'
+                }}
+              >
+                Reset
+              </button>
+            </div>
+
+            {sameRouteWarning && (
+              <div style={{ marginTop: '12px', padding: '10px 14px', borderRadius: '8px', backgroundColor: 'rgba(239, 68, 68, 0.15)', border: '1px solid #ef4444', color: isLight ? '#b91c1c' : '#fca5a5', fontSize: '0.85rem', fontWeight: '600' }}>
+                ⚠️ Origin and Destination are identical. Please select different cities.
+              </div>
+            )}
+          </div>
+
+          {/* Flight Results List */}
+          {loading ? (
+            <div style={{ textAlign: 'center', padding: '50px', fontSize: '1.1rem', color: palette.textSecondary }}>
+              Searching live flights...
+            </div>
+          ) : filteredFlights.length === 0 ? (
+            <div style={{ backgroundColor: palette.cardBg, border: palette.cardBorder, borderRadius: '14px', padding: '40px', textAlign: 'center' }}>
+              <h4 style={{ margin: '0 0 8px' }}>No matching flights found</h4>
+              <p style={{ margin: 0, color: palette.textSecondary }}>Try resetting search fields or choosing a different route.</p>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              {filteredFlights.map((flight) => (
+                <div
+                  key={flight.id}
+                  style={{
+                    backgroundColor: palette.cardBg,
+                    border: palette.cardBorder,
+                    borderRadius: '14px',
+                    padding: '20px 24px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '16px',
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
+                      <span style={{ fontWeight: '800', fontSize: '1.05rem', color: palette.headingAccent }}>{flight.airline}</span>
+                      <span style={{ fontSize: '0.78rem', padding: '2px 8px', borderRadius: '6px', backgroundColor: palette.subPanelBg, fontWeight: '700' }}>
+                        {flight.flight_number}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '1.15rem', fontWeight: '800' }}>
+                      {flight.origin} <span style={{ color: '#0284c7' }}>➔</span> {flight.destination}
+                    </div>
+                    <div style={{ fontSize: '0.85rem', color: palette.textSecondary, marginTop: '4px' }}>
+                      Dep: <strong>{flight.departure_time}</strong> • Arr: <strong>{flight.arrival_time}</strong>
+                    </div>
+                  </div>
+
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ fontSize: '0.78rem', color: palette.textSecondary }}>Economy Starting From</div>
+                    <div style={{ fontSize: '1.45rem', fontWeight: '900', color: palette.priceAccent }}>
+                      {formatPrice(flight.price)}
+                    </div>
+                    <div style={{ fontSize: '0.8rem', marginBottom: '10px', color: Number(flight.available_seats) <= 5 ? '#ef4444' : '#10b981', fontWeight: '700' }}>
+                      {flight.available_seats} Seats Left
+                    </div>
+                    <button
+                      type="button"
+                      disabled={Number(flight.available_seats) <= 0}
+                      onClick={() => openSeatModal(flight)}
+                      style={{
+                        padding: '10px 20px',
+                        borderRadius: '10px',
+                        border: 'none',
+                        background: Number(flight.available_seats) <= 0 ? '#64748b' : 'linear-gradient(135deg, #0284c7, #0ea5e9)',
+                        color: '#fff',
+                        fontWeight: '700',
+                        cursor: Number(flight.available_seats) <= 0 ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      {Number(flight.available_seats) <= 0 ? 'Sold Out' : 'Select Seats & Book'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* TAB 2: MY BOOKED TICKETS */}
+      {activeTab === 'bookings' && (
+        <div style={{ backgroundColor: palette.cardBg, border: palette.cardBorder, borderRadius: '16px', padding: '24px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
+            <h3 style={{ margin: 0, color: palette.headingAccent }}>🎫 My Booked Tickets & Refund Status</h3>
+            <button
+              type="button"
+              onClick={() => fetchUserBookings(true)}
+              style={{ padding: '7px 14px', borderRadius: '8px', border: '1px solid #0284c7', background: 'transparent', color: palette.priceAccent, fontWeight: '700', cursor: 'pointer', fontSize: '0.82rem' }}
+            >
+              🔄 Refresh Status
+            </button>
+          </div>
+
+          {bookingsLoading ? (
+            <div style={{ textAlign: 'center', padding: '40px' }}>Loading your bookings...</div>
+          ) : myBookings.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '40px', color: palette.textSecondary }}>
+              You have not booked any tickets yet.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              {myBookings.map((booking) => {
+                const isHolding = booking.status === 'cancel_requested';
+                const isCancelled = booking.status === 'cancelled';
+
+                return (
+                  <div
+                    key={booking.id}
+                    style={{
+                      border: isHolding
+                        ? '1.5px solid #f59e0b'
+                        : isCancelled
+                        ? '1px solid rgba(239, 68, 68, 0.45)'
+                        : palette.cardBorder,
+                      backgroundColor: isHolding
+                        ? isLight
+                          ? '#fffbeb'
+                          : 'rgba(245, 158, 11, 0.08)'
+                        : palette.subPanelBg,
+                      borderRadius: '14px',
+                      padding: '18px 22px',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '16px',
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                        <span style={{ fontWeight: '800', fontSize: '1rem', color: palette.headingAccent }}>
+                          PNR: {booking.booking_reference}
+                        </span>
+
+                        {isHolding ? (
+                          <span style={{ padding: '4px 12px', borderRadius: '999px', fontSize: '0.76rem', fontWeight: '800', backgroundColor: '#f59e0b', color: '#ffffff' }}>
+                            ⏳ HOLDING — REFUND PENDING ADMIN APPROVAL
+                          </span>
+                        ) : isCancelled ? (
+                          <span style={{ padding: '4px 12px', borderRadius: '999px', fontSize: '0.76rem', fontWeight: '800', backgroundColor: 'rgba(239, 68, 68, 0.2)', color: '#ef4444' }}>
+                            ✓ REFUNDED & CANCELLED
+                          </span>
+                        ) : (
+                          <span style={{ padding: '4px 12px', borderRadius: '999px', fontSize: '0.76rem', fontWeight: '800', backgroundColor: 'rgba(16, 185, 129, 0.2)', color: '#10b981' }}>
+                            ✓ CONFIRMED
+                          </span>
+                        )}
+                      </div>
+
+                      <div style={{ fontSize: '1.05rem', fontWeight: '700' }}>
+                        {booking.flight?.origin} ➔ {booking.flight?.destination} ({booking.flight?.flight_number})
+                      </div>
+                      <div style={{ fontSize: '0.84rem', color: palette.textSecondary, marginTop: '4px' }}>
+                        Passenger: <strong>{booking.passenger_name}</strong>
+                        {booking.passport_nid ? ` • ID: ${booking.passport_nid}` : ''} • Seats: <strong>{booking.seat_numbers}</strong> • Dep: <strong>{booking.flight?.departure_time}</strong>
+                      </div>
+                      {isHolding && (
+                        <div style={{ fontSize: '0.8rem', color: isLight ? '#b45309' : '#fcd34d', fontWeight: '600', marginTop: '6px' }}>
+                          🔒 Your refund request is currently on hold with Admin. You will receive an automatic pop-up once approved.
+                        </div>
+                      )}
+                    </div>
+
+                    <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '8px' }}>
+                      <div style={{ fontSize: '1.25rem', fontWeight: '900', color: isCancelled ? '#ef4444' : palette.priceAccent }}>
+                        {formatPrice(booking.total_price)}
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadReceipt(booking)}
+                          style={{
+                            padding: '8px 14px',
+                            borderRadius: '8px',
+                            border: 'none',
+                            backgroundColor: '#0284c7',
+                            color: '#ffffff',
+                            fontWeight: '700',
+                            fontSize: '0.82rem',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          📄 E-Ticket / Receipt
+                        </button>
+
+                        {booking.status === 'confirmed' && (
+                          <button
+                            type="button"
+                            disabled={cancellingId === booking.id}
+                            onClick={() => setCancelConfirmBooking(booking)}
+                            style={{
+                              padding: '8px 14px',
+                              borderRadius: '8px',
+                              border: '1px solid #ef4444',
+                              backgroundColor: 'transparent',
+                              color: '#ef4444',
+                              fontWeight: '700',
+                              fontSize: '0.82rem',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {cancellingId === booking.id ? 'Submitting...' : 'Cancel Ticket'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* POP-UP MODAL 1: CONFIRM CANCELLATION REQUEST */}
+      {cancelConfirmBooking &&
+        createPortal(
+          <div
+            onClick={() => setCancelConfirmBooking(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(2, 6, 23, 0.78)',
+              backdropFilter: 'blur(6px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+              zIndex: 99999,
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: '100%',
+                maxWidth: '440px',
+                backgroundColor: palette.modalBg,
+                color: palette.textPrimary,
+                border: '1.5px solid #f59e0b',
+                borderRadius: '16px',
+                padding: '24px',
+                boxShadow: '0 25px 60px rgba(0,0,0,0.6)',
+              }}
+            >
+              <h3 style={{ margin: '0 0 10px', color: '#f59e0b' }}>⚠️ Request Ticket Cancellation & Refund?</h3>
+              <p style={{ fontSize: '0.9rem', lineHeight: '1.5', color: palette.textSecondary, margin: '0 0 16px' }}>
+                You are requesting cancellation for <strong>PNR {cancelConfirmBooking.booking_reference}</strong> (Seats: <strong>{cancelConfirmBooking.seat_numbers}</strong>).
+                <br /><br />
+                • Refund Amount: <strong>{formatPrice(cancelConfirmBooking.total_price)}</strong>
+                <br />
+                • Once you click <strong>OK</strong>, your ticket will enter a <strong>Holding State</strong> until Admin approves the refund.
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                <button
+                  type="button"
+                  onClick={() => setCancelConfirmBooking(null)}
+                  style={{ padding: '9px 16px', borderRadius: '8px', border: '1px solid #64748b', background: 'transparent', color: 'inherit', fontWeight: '700', cursor: 'pointer' }}
+                >
+                  Keep Ticket
+                </button>
+                <button
+                  type="button"
+                  disabled={cancellingId === cancelConfirmBooking.id}
+                  onClick={confirmCancelRequest}
+                  style={{ padding: '9px 18px', borderRadius: '8px', border: 'none', background: '#f59e0b', color: '#fff', fontWeight: '800', cursor: 'pointer' }}
+                >
+                  {cancellingId === cancelConfirmBooking.id ? 'Sending...' : 'OK, Submit Request'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* POP-UP MODAL 2: HOLDING STATE & REFUND APPROVED LIVE NOTIFICATION */}
+      {statusPopup &&
+        createPortal(
+          <div
+            onClick={() => setStatusPopup(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(2, 6, 23, 0.78)',
+              backdropFilter: 'blur(6px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+              zIndex: 100000,
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: '100%',
+                maxWidth: '450px',
+                backgroundColor: palette.modalBg,
+                color: palette.textPrimary,
+                border: `2px solid ${statusPopup.type === 'refunded' ? '#10b981' : statusPopup.type === 'holding' ? '#f59e0b' : '#ef4444'}`,
+                borderRadius: '16px',
+                padding: '26px',
+                textAlign: 'center',
+                boxShadow: '0 25px 60px rgba(0,0,0,0.65)',
+              }}
+            >
+              <div style={{ fontSize: '2.5rem', marginBottom: '10px' }}>
+                {statusPopup.type === 'refunded' ? '🎉' : statusPopup.type === 'holding' ? '⏳' : 'ℹ️'}
+              </div>
+              <h3 style={{ margin: '0 0 10px', color: statusPopup.type === 'refunded' ? '#10b981' : statusPopup.type === 'holding' ? '#f59e0b' : '#ef4444' }}>
+                {statusPopup.title}
+              </h3>
+              <p style={{ fontSize: '0.92rem', lineHeight: '1.55', color: palette.textSecondary, margin: '0 0 20px' }}>
+                {statusPopup.message}
+              </p>
+              <button
+                type="button"
+                onClick={() => setStatusPopup(null)}
+                style={{
+                  padding: '10px 26px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: statusPopup.type === 'refunded' ? '#10b981' : '#0284c7',
+                  color: '#fff',
+                  fontWeight: '800',
+                  cursor: 'pointer',
+                  fontSize: '0.92rem',
+                }}
+              >
+                OK
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* 2-COLUMN CABIN SEAT MAP & PASSENGER REGISTRATION MODAL (13.11.2026) */}
+      {selectedFlight &&
+        createPortal(
+          <div
+            onClick={closeSeatModal}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(2, 6, 23, 0.82)',
+              backdropFilter: 'blur(6px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+              zIndex: 99999,
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: '100%',
+                maxWidth: '920px',
+                maxHeight: '94vh',
+                overflowY: 'auto',
+                backgroundColor: palette.modalBg,
+                color: palette.textPrimary,
+                border: isLight ? '1.5px solid #94a3b8' : '1.5px solid #38bdf8',
+                borderRadius: '18px',
+                padding: '24px 28px',
+                boxShadow: '0 25px 60px rgba(0,0,0,0.65)',
+              }}
+            >
+              {/* Modal Header */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: isLight ? '1px solid #cbd5e1' : '1px solid #334155', paddingBottom: '14px', marginBottom: '18px' }}>
+                <div>
+                  <span style={{ fontSize: '0.75rem', fontWeight: '800', letterSpacing: '1px', color: palette.priceAccent, textTransform: 'uppercase' }}>
+                    {checkoutStep === 'seats' ? 'Step 1 of 2 • Interactive Aircraft Cabin & Passenger Registration' : 'Step 2 of 2 • Secure Payment Gateway'}
+                  </span>
+                  <h3 style={{ margin: '4px 0 0', fontSize: '1.25rem', color: palette.headingAccent }}>
+                    ✈️ {selectedFlight.airline} ({selectedFlight.flight_number}) — {selectedFlight.origin} ➔ {selectedFlight.destination}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeSeatModal}
+                  style={{
+                    width: '34px',
+                    height: '34px',
+                    borderRadius: '50%',
+                    border: isLight ? '1px solid #94a3b8' : '1px solid #475569',
+                    background: palette.subPanelBg,
+                    color: palette.textPrimary,
+                    fontWeight: 'bold',
+                    cursor: 'pointer',
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+
+              {seatError && (
+                <div style={{ padding: '10px 14px', borderRadius: '10px', backgroundColor: 'rgba(239, 68, 68, 0.18)', border: '1px solid #ef4444', color: isLight ? '#b91c1c' : '#fca5a5', marginBottom: '16px', fontSize: '0.86rem', fontWeight: '600' }}>
+                  ⚠️ {seatError}
+                </div>
+              )}
+
+              {checkoutStep === 'seats' ? (
+                <form onSubmit={handleProceedToPayment}>
+                  {seatLoading ? (
+                    <div style={{ textAlign: 'center', padding: '50px', fontSize: '1rem' }}>Loading live cabin seat map...</div>
+                  ) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))', gap: '24px', alignItems: 'start' }}>
+                      {/* LEFT COLUMN: AIRCRAFT FUSELAGE & AISLE SEAT MAP */}
+                      <div style={{
+                        backgroundColor: palette.subPanelBg,
+                        border: palette.subPanelBorder,
+                        borderRadius: '24px 24px 16px 16px',
+                        padding: '20px 18px',
+                        textAlign: 'center',
+                      }}>
+                        <div style={{ fontSize: '0.75rem', fontWeight: '800', letterSpacing: '2px', color: palette.textSecondary, marginBottom: '10px', textTransform: 'uppercase' }}>
+                          ▲ Front / Cockpit ▲
+                        </div>
+
+                        {/* Legend */}
+                        <div style={{ display: 'flex', justifyContent: 'center', gap: '14px', fontSize: '0.78rem', marginBottom: '16px', flexWrap: 'wrap' }}>
+                          <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                            <span style={{ width: '12px', height: '12px', borderRadius: '3px', background: '#059669', display: 'inline-block' }} /> Available
+                          </span>
+                          <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                            <span style={{ width: '12px', height: '12px', borderRadius: '3px', background: '#0284c7', display: 'inline-block' }} /> Selected
+                          </span>
+                          <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                            <span style={{ width: '12px', height: '12px', borderRadius: '3px', background: '#dc2626', display: 'inline-block' }} /> Booked
+                          </span>
+                        </div>
+
+                        {/* Column Headers (A B C | AISLE | D E F) */}
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 42px) 26px repeat(3, 42px)', justifyContent: 'center', gap: '6px', marginBottom: '8px', fontSize: '0.75rem', fontWeight: '800', color: palette.textSecondary }}>
+                          <span>A</span><span>B</span><span>C</span>
+                          <span></span>
+                          <span>D</span><span>E</span><span>F</span>
+                        </div>
+
+                        {/* Cabin Rows with Center Aisle */}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                          {seatRows.map((row, rIdx) => {
+                            const leftSeats = row.slice(0, 3);
+                            const rightSeats = row.slice(3, 6);
+                            const isBusiness = rIdx === 0;
+                            const rowPrice = isBusiness
+                              ? Number(selectedFlight.business_price || Math.round(Number(selectedFlight.price) * 1.6))
+                              : Number(selectedFlight.price);
+
+                            return (
+                              <div key={rIdx}>
+                                <div style={{ fontSize: '0.72rem', fontWeight: '800', marginBottom: '5px', color: isBusiness ? '#38bdf8' : palette.textSecondary }}>
+                                  {isBusiness ? `👑 Business Class (${formatPrice(rowPrice)}/seat)` : `💺 Economy Row ${rIdx + 1} (${formatPrice(rowPrice)}/seat)`}
+                                </div>
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 42px) 26px repeat(3, 42px)', justifyContent: 'center', gap: '6px', alignItems: 'center' }}>
+                                  {leftSeats.map((seat) => {
+                                    const isSel = selectedSeatIds.includes(seat.id);
+                                    const isBooked = seat.status === 'booked';
+                                    return (
+                                      <button
+                                        key={seat.id}
+                                        type="button"
+                                        disabled={isBooked}
+                                        onClick={() => handleSeatClick(seat)}
+                                        style={{
+                                          height: '38px',
+                                          borderRadius: '8px 8px 4px 4px',
+                                          border: isSel ? '2px solid #ffffff' : isBusiness ? '1.5px solid #38bdf8' : '1px solid rgba(148,163,184,0.35)',
+                                          backgroundColor: isBooked ? '#dc2626' : isSel ? '#0284c7' : '#059669',
+                                          color: '#ffffff',
+                                          fontWeight: '800',
+                                          fontSize: '0.78rem',
+                                          cursor: isBooked ? 'not-allowed' : 'pointer',
+                                        }}
+                                      >
+                                        {seat.seat_number}
+                                      </button>
+                                    );
+                                  })}
+
+                                  <div style={{ fontSize: '0.68rem', fontWeight: '700', opacity: 0.5 }}>{rIdx + 1}</div>
+
+                                  {rightSeats.map((seat) => {
+                                    const isSel = selectedSeatIds.includes(seat.id);
+                                    const isBooked = seat.status === 'booked';
+                                    return (
+                                      <button
+                                        key={seat.id}
+                                        type="button"
+                                        disabled={isBooked}
+                                        onClick={() => handleSeatClick(seat)}
+                                        style={{
+                                          height: '38px',
+                                          borderRadius: '8px 8px 4px 4px',
+                                          border: isSel ? '2px solid #ffffff' : isBusiness ? '1.5px solid #38bdf8' : '1px solid rgba(148,163,184,0.35)',
+                                          backgroundColor: isBooked ? '#dc2626' : isSel ? '#0284c7' : '#059669',
+                                          color: '#ffffff',
+                                          fontWeight: '800',
+                                          fontSize: '0.78rem',
+                                          cursor: isBooked ? 'not-allowed' : 'pointer',
+                                        }}
+                                      >
+                                        {seat.seat_number}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* RIGHT COLUMN: COMPLETE PASSENGER REGISTRATION FORM (13.11.2026) & FARE SUMMARY */}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                        <div style={{ backgroundColor: palette.subPanelBg, border: palette.subPanelBorder, borderRadius: '14px', padding: '16px' }}>
+                          <div style={{ fontSize: '0.82rem', fontWeight: '800', color: palette.headingAccent, marginBottom: '10px', textTransform: 'uppercase' }}>
+                            Passenger Registration Details
+                          </div>
+
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: '700', marginBottom: '4px' }}>Full Name *</label>
+                                <input required value={passengerName} onChange={(e) => setPassengerName(e.target.value)} style={inputStyle(theme)} />
+                              </div>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: '700', marginBottom: '4px' }}>Email Address *</label>
+                                <input type="email" required value={passengerEmail} onChange={(e) => setPassengerEmail(e.target.value)} style={inputStyle(theme)} />
+                              </div>
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: '700', marginBottom: '4px' }}>Passport / NID Number *</label>
+                                <input
+                                  required
+                                  placeholder="e.g., A01234567 / 1998..."
+                                  value={passportNid}
+                                  onChange={(e) => setPassportNid(e.target.value)}
+                                  style={inputStyle(theme)}
+                                />
+                              </div>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: '700', marginBottom: '4px' }}>Contact Number *</label>
+                                <input
+                                  required
+                                  placeholder="e.g., 017XXXXXXXX"
+                                  value={passengerPhone}
+                                  onChange={(e) => setPassengerPhone(e.target.value)}
+                                  style={inputStyle(theme)}
+                                />
+                              </div>
+                            </div>
+
+                            <div>
+                              <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: '700', marginBottom: '4px' }}>Emergency Contact (Name & Phone) *</label>
+                              <input
+                                required
+                                placeholder="e.g., Father - 018XXXXXXXX"
+                                value={emergencyContact}
+                                onChange={(e) => setEmergencyContact(e.target.value)}
+                                style={inputStyle(theme)}
+                              />
+                            </div>
+
+                            <div>
+                              <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: '700', marginBottom: '4px' }}>Checked Baggage Allowance</label>
+                              <select
+                                value={selectedBaggage.id}
+                                onChange={(e) => setSelectedBaggage(BAGGAGE_OPTIONS.find((b) => b.id === e.target.value) || BAGGAGE_OPTIONS[0])}
+                                style={inputStyle(theme)}
+                              >
+                                {BAGGAGE_OPTIONS.map((opt) => (
+                                  <option key={opt.id} value={opt.id}>
+                                    {opt.label} (+{formatPrice(opt.fee)})
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Live Fare Breakdown Card */}
+                        <div style={{ backgroundColor: palette.subPanelBg, border: palette.subPanelBorder, borderRadius: '14px', padding: '16px' }}>
+                          <div style={{ fontSize: '0.82rem', fontWeight: '800', color: palette.headingAccent, marginBottom: '10px', textTransform: 'uppercase' }}>
+                            Booking Summary
+                          </div>
+
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.86rem', marginBottom: '6px' }}>
+                            <span>Selected Seats ({selectedSeatIds.length}):</span>
+                            <strong>
+                              {selectedSeatIds.length > 0
+                                ? seats.filter((s) => selectedSeatIds.includes(s.id)).map((s) => s.seat_number).join(', ')
+                                : 'None'}
+                            </strong>
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.86rem', marginBottom: '6px' }}>
+                            <span>Seat Fare Subtotal:</span>
+                            <strong>{formatPrice(calculateSeatSubtotal())}</strong>
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.86rem', marginBottom: '10px', paddingBottom: '10px', borderBottom: '1px dashed #64748b' }}>
+                            <span>Baggage Fee:</span>
+                            <strong>{formatPrice(selectedBaggage.fee)}</strong>
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span style={{ fontWeight: '800' }}>Total Payable:</span>
+                            <span style={{ fontSize: '1.35rem', fontWeight: '900', color: palette.priceAccent }}>
+                              {formatPrice(calculateSubTotalWithBaggage())}
+                            </span>
+                          </div>
+                        </div>
+
+                        <button
+                          type="submit"
+                          style={{
+                            width: '100%',
+                            padding: '13px',
+                            borderRadius: '12px',
+                            border: 'none',
+                            background: 'linear-gradient(135deg, #0284c7, #0ea5e9)',
+                            color: '#ffffff',
+                            fontWeight: '800',
+                            fontSize: '0.96rem',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Proceed to Payment Gateway ➔
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </form>
+              ) : (
+                <form onSubmit={handleProcessPaymentAndBook}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '22px' }}>
+                    {/* LEFT: PAYMENT METHOD FORM */}
+                    <div style={{ backgroundColor: palette.subPanelBg, border: palette.subPanelBorder, borderRadius: '14px', padding: '18px' }}>
+                      <div style={{ fontSize: '0.82rem', fontWeight: '800', color: palette.headingAccent, marginBottom: '12px', textTransform: 'uppercase' }}>
+                        Select Payment Method
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
+                        {['Card', 'Mobile Banking', 'Bank Transfer'].map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setPaymentMethod(m)}
+                            style={{
+                              flex: 1,
+                              padding: '9px 6px',
+                              borderRadius: '8px',
+                              border: paymentMethod === m ? '2px solid #0284c7' : '1px solid #64748b',
+                              backgroundColor: paymentMethod === m ? '#0284c7' : 'transparent',
+                              color: paymentMethod === m ? '#fff' : 'inherit',
+                              fontWeight: '700',
+                              fontSize: '0.8rem',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+
+                      {paymentMethod === 'Card' && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                          <input placeholder="Card Number (16 digits)" value={cardNumber} onChange={(e) => handleCardNumberChange(e.target.value)} style={inputStyle(theme)} />
+                          <input placeholder="Card Holder Name" value={cardHolder} onChange={(e) => setCardHolder(e.target.value)} style={inputStyle(theme)} />
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                            <input placeholder="MM/YY" value={cardExpiry} onChange={(e) => handleExpiryChange(e.target.value)} style={inputStyle(theme)} />
+                            <input type="password" maxLength={4} placeholder="CVV" value={cardCvv} onChange={(e) => setCardCvv(e.target.value)} style={inputStyle(theme)} />
+                          </div>
+                        </div>
+                      )}
+
+                      {paymentMethod === 'Mobile Banking' && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                          <select value={mobileWallet} onChange={(e) => setMobileWallet(e.target.value)} style={inputStyle(theme)}>
+                            <option value="bKash">bKash</option>
+                            <option value="Nagad">Nagad</option>
+                            <option value="Rocket">Rocket</option>
+                          </select>
+                          <input placeholder="11-digit Wallet Number" value={mobileNumber} onChange={(e) => setMobileNumber(e.target.value)} style={inputStyle(theme)} />
+                          <input type="password" maxLength={5} placeholder="Wallet PIN" value={mobilePin} onChange={(e) => setMobilePin(e.target.value)} style={inputStyle(theme)} />
+                        </div>
+                      )}
+
+                      {paymentMethod === 'Bank Transfer' && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                          <input value={bankName} onChange={(e) => setBankName(e.target.value)} style={inputStyle(theme)} />
+                          <input placeholder="Bank Account Number" value={bankAccount} onChange={(e) => setBankAccount(e.target.value)} style={inputStyle(theme)} />
+                        </div>
+                      )}
+                    </div>
+
+                    {/* RIGHT: PROMO CODE & FINAL BILL */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                      <div style={{ backgroundColor: palette.subPanelBg, border: palette.subPanelBorder, borderRadius: '14px', padding: '16px' }}>
+                        <div style={{ fontSize: '0.82rem', fontWeight: '800', color: palette.headingAccent, marginBottom: '8px', textTransform: 'uppercase' }}>
+                          Promo Code & Final Summary
+                        </div>
+                        <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
+                          <input
+                            placeholder="SKYPULSE10 or FLY500"
+                            value={promoInput}
+                            onChange={(e) => setPromoInput(e.target.value)}
+                            style={inputStyle(theme)}
+                          />
+                          {appliedPromo ? (
+                            <button type="button" onClick={handleRemovePromo} style={{ padding: '0 12px', borderRadius: '8px', border: '1px solid #ef4444', background: 'transparent', color: '#ef4444', fontWeight: '700', cursor: 'pointer' }}>
+                              Remove
+                            </button>
+                          ) : (
+                            <button type="button" onClick={handleApplyPromo} style={{ padding: '0 14px', borderRadius: '8px', border: 'none', background: '#059669', color: '#fff', fontWeight: '700', cursor: 'pointer' }}>
+                              Apply
+                            </button>
+                          )}
+                        </div>
+                        {promoMessage && <div style={{ fontSize: '0.78rem', marginBottom: '10px', fontWeight: '600' }}>{promoMessage}</div>}
+
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: '5px' }}>
+                          <span>Subtotal:</span>
+                          <strong>{formatPrice(calculateSubTotalWithBaggage())}</strong>
+                        </div>
+                        {appliedPromo && (
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: '5px', color: '#10b981' }}>
+                            <span>Discount ({appliedPromo.code}):</span>
+                            <strong>- {formatPrice(calculateDiscount())}</strong>
+                          </div>
+                        )}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #64748b' }}>
+                          <span style={{ fontWeight: '800' }}>Net Payable:</span>
+                          <span style={{ fontSize: '1.35rem', fontWeight: '900', color: '#10b981' }}>
+                            {formatPrice(calculateFinalTotal())}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '10px' }}>
+                        <button type="button" onClick={() => setCheckoutStep('seats')} style={{ flex: 1, padding: '12px', borderRadius: '10px', border: '1px solid #64748b', background: 'transparent', color: 'inherit', fontWeight: '700', cursor: 'pointer' }}>
+                          ← Back to Seats
+                        </button>
+                        <button type="submit" disabled={bookingLoading} style={{ flex: 2, padding: '12px', borderRadius: '10px', border: 'none', background: '#10b981', color: '#fff', fontWeight: '800', cursor: 'pointer' }}>
+                          {bookingLoading ? 'Authorizing...' : 'Pay & Issue E-Ticket'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Account Drawer */}
+      <AccountDrawer
+        isOpen={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        user={user}
+        onUserUpdate={onUserUpdate}
+        theme={theme}
+        onLogout={onLogout}
+      />
+    </div>
+  );
+}
+
+function tabButtonStyle(active, isLight) {
+  return {
+    padding: '10px 18px',
+    borderRadius: '12px',
+    border: active ? '2px solid #0284c7' : isLight ? '1.5px solid #94a3b8' : '1px solid #334155',
+    backgroundColor: active ? '#0284c7' : isLight ? '#f8fafc' : '#0f172a',
+    color: active ? '#ffffff' : isLight ? '#0f172a' : '#f8fafc',
+    fontWeight: '800',
+    fontSize: '0.9rem',
+    cursor: 'pointer',
+  };
+}
+
+function inputStyle(theme) {
+  const isLight = theme === 'light';
+  return {
+    width: '100%',
+    padding: '10px 12px',
+    borderRadius: '8px',
+    border: isLight ? '1.5px solid #94a3b8' : '1px solid #475569',
+    backgroundColor: isLight ? '#ffffff' : '#1e293b',
+    color: isLight ? '#0f172a' : '#f8fafc',
+    fontSize: '0.9rem',
+    outline: 'none',
+    boxSizing: 'border-box',
+  };
+}

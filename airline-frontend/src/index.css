@@ -1,0 +1,156 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+}
+
+/* Fixed Deep Sky Background */
+.sky-container {
+  min-height: 100vh;
+  width: 100%;
+  background: linear-gradient(135deg, #0b192c 0%, #10375c 100%);
+  color: #ffffff;
+  position: relative;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: background 0.3s ease, color 0.3s ease;
+}
+
+/* Flying Airplane Animation (Fixed to Viewport) */
+.flying-plane {
+  position: fixed;
+  top: 22%;
+  left: -150px;
+  font-size: 48px;
+  color: rgba(255, 255, 255, 0.85);
+  filter: drop-shadow(0 10px 15px rgba(0, 0, 0, 0.3));
+  animation: flyAcross 16s linear infinite;
+  z-index: 1;
+  pointer-events: none;
+}
+
+@keyframes flyAcross {
+  0% {
+    transform: translate(-10vw, 12vh) rotate(-12deg) scale(0.8);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(115vw, -25vh) rotate(-12deg) scale(1.2);
+    opacity: 0;
+  }
+}
+
+/* Subtle Floating Clouds (Fixed to Viewport) */
+.cloud {
+  position: fixed;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 50px;
+  filter: blur(8px);
+  animation: floatCloud 25s linear infinite;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.cloud-1 { width: 220px; height: 60px; top: 15%; left: -250px; animation-duration: 28s; }
+.cloud-2 { width: 300px; height: 80px; top: 65%; left: -320px; animation-duration: 35s; animation-delay: 5s; }
+.cloud-3 { width: 180px; height: 50px; top: 40%; left: -200px; animation-duration: 22s; animation-delay: 10s; }
+
+@keyframes floatCloud {
+  from { transform: translateX(0); }
+  to { transform: translateX(130vw); }
+}
+
+/* Glassmorphism Card */
+.glass-card {
+  background: rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 16px;
+  padding: 35px;
+  width: 100%;
+  max-width: 420px;
+  color: #fff;
+  box-shadow: 0 15px 35px rgba(0, 0, 0, 0.25);
+  z-index: 10;
+  margin: auto;
+  transition: background 0.3s ease, color 0.3s ease, border-color 0.3s ease;
+}
+
+.glass-input {
+  width: 100%;
+  padding: 12px 15px;
+  margin-top: 6px;
+  margin-bottom: 16px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 15px;
+  outline: none;
+  transition: 0.3s;
+}
+
+.glass-input::placeholder {
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.glass-input:focus {
+  border-color: #97feed;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.primary-btn {
+  width: 100%;
+  padding: 12px;
+  border: none;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #00d2ff 0%, #3a7bd5 100%);
+  color: #fff;
+  font-size: 16px;
+  font-weight: bold;
+  cursor: pointer;
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+
+.primary-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 20px rgba(0, 210, 255, 0.4);
+}
+
+/* =========================================
+   LIGHT THEME OVERRIDES (DAYLIGHT MODE)
+   ========================================= */
+body.light-theme .sky-container {
+  background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 50%, #f0f9ff 100%) !important;
+  color: #0f172a !important;
+}
+
+body.light-theme .cloud {
+  background: rgba(255, 255, 255, 0.65);
+}
+
+body.light-theme .glass-card {
+  background: rgba(255, 255, 255, 0.88) !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+  color: #0f172a !important;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08) !important;
+}
+
+body.light-theme .glass-input {
+  background: #ffffff !important;
+  border: 1px solid rgba(15, 23, 42, 0.22) !important;
+  color: #0f172a !important;
+}
+
+body.light-theme .glass-input::placeholder {
+  color: rgba(15, 23, 42, 0.5) !important;
+}

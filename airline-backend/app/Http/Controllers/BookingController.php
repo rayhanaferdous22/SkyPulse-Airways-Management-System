@@ -1,0 +1,250 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Booking;
+use App\Models\Flight;
+use App\Models\Seat;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+class BookingController extends Controller
+{
+    // Load 24 seats for the flight (generate them automatically if they don't exist)
+    public function getSeats($flightId)
+    {
+        $flight = Flight::findOrFail($flightId);
+
+        // Unlock expired locks
+        Seat::where('flight_id', $flight->id)
+            ->where('status', 'locked')
+            ->where('locked_until', '<', now())
+            ->update(['status' => 'available', 'locked_until' => null]);
+
+        $seats = Seat::where('flight_id', $flight->id)->orderBy('id')->get();
+
+        // If no seats exist for the flight, generate 24 seats (4 rows x 6 columns)
+        if ($seats->isEmpty()) {
+            $rows = [1, 2, 3, 4];
+            $cols = ['A', 'B', 'C', 'D', 'E', 'F'];
+            $newSeats = [];
+
+            foreach ($rows as $row) {
+                foreach ($cols as $col) {
+                    $newSeats[] = [
+                        'flight_id'   => $flight->id,
+                        'seat_number' => $row . $col,
+                        'class'       => $row === 1 ? 'business' : 'economy',
+                        'status'      => 'available',
+                        'created_at'  => now(),
+                        'updated_at'  => now(),
+                    ];
+                }
+            }
+            Seat::insert($newSeats);
+            $seats = Seat::where('flight_id', $flight->id)->orderBy('id')->get();
+        }
+
+        return response()->json([
+            'status' => true,
+            'flight' => $flight,
+            'seats'  => $seats,
+        ]);
+    }
+
+    // Enable seat lock/unlock for real-time booking
+    public function toggleLock(Request $request, $seatId)
+    {
+        $seat = Seat::findOrFail($seatId);
+        $action = $request->input('action', 'lock');
+
+        if ($seat->status === 'booked') {
+            return response()->json([
+                'status'  => false,
+                'message' => 'This seat is already booked.',
+            ], 409);
+        }
+
+        if ($action === 'lock') {
+            if ($seat->status === 'locked' && $seat->locked_until && $seat->locked_until->isFuture()) {
+                return response()->json([
+                    'status'  => false,
+                    'message' => 'Seat is temporarily locked by another user.',
+                ], 409);
+            }
+
+            $seat->update([
+                'status'       => 'locked',
+                'locked_until' => now()->addMinutes(5),
+            ]);
+        } else {
+            $seat->update([
+                'status'       => 'available',
+                'locked_until' => null,
+            ]);
+        }
+
+        return response()->json([
+            'status' => true,
+            'seat'   => $seat->fresh(),
+        ]);
+    }
+
+    // Payment verification, passenger details (Passport/NID, Contact, Emergency), dynamic pricing & PNR generation
+    public function confirmBooking(Request $request)
+    {
+        $validated = $request->validate([
+            'user_id'           => 'required|exists:users,id',
+            'flight_id'         => 'required|exists:flights,id',
+            'seat_ids'          => 'required|array|min:1',
+            'seat_ids.*'        => 'exists:seats,id',
+            'passenger_name'    => 'required|string|max:255',
+            'passenger_email'   => 'required|email|max:255',
+            'passport_nid'      => 'nullable|string|max:100',
+            'passenger_phone'   => 'nullable|string|max:50',
+            'emergency_contact' => 'nullable|string|max:255',
+            'baggage_allowance' => 'nullable|string|max:100',
+            'baggage_fee'       => 'nullable|numeric|min:0',
+            'promo_code'        => 'nullable|string|max:50',
+            'payment_method'    => 'required|string|max:50',
+            'payment_account'   => 'nullable|string|max:100',
+        ]);
+
+        return DB::transaction(function () use ($validated) {
+            $flight = Flight::lockForUpdate()->findOrFail($validated['flight_id']);
+            $seats = Seat::whereIn('id', $validated['seat_ids'])
+                ->where('flight_id', $flight->id)
+                ->lockForUpdate()
+                ->get();
+
+            if ($seats->count() !== count($validated['seat_ids'])) {
+                return response()->json([
+                    'status'  => false,
+                    'message' => 'Invalid seat selection.',
+                ], 422);
+            }
+
+            foreach ($seats as $seat) {
+                if ($seat->status === 'booked') {
+                    return response()->json([
+                        'status'  => false,
+                        'message' => "Seat {$seat->seat_number} was just booked by someone else.",
+                    ], 409);
+                }
+            }
+
+            $basePrice     = (float) $flight->price;
+            $businessPrice = (float) ($flight->business_price ?? round($basePrice * 1.6, 2));
+            $seatTotal     = 0;
+            $seatNumbers   = [];
+
+            foreach ($seats as $seat) {
+                $seatTotal += ($seat->class === 'business') ? $businessPrice : $basePrice;
+                $seatNumbers[] = $seat->seat_number;
+
+                $seat->update([
+                    'status'       => 'booked',
+                    'locked_until' => null,
+                ]);
+            }
+
+            $baggageFee = (float) ($validated['baggage_fee'] ?? 0);
+            $subTotal = $seatTotal + $baggageFee;
+
+            // Server-side Promo Code Verification
+            $promoCode = strtoupper(trim($validated['promo_code'] ?? ''));
+            $discountAmount = 0;
+
+            if ($promoCode === 'SKYPULSE10') {
+                $discountAmount = round($subTotal * 0.10, 2);
+            } elseif ($promoCode === 'FLY500') {
+                $discountAmount = min(500, $subTotal);
+            } else {
+                $promoCode = null;
+            }
+
+            $finalTotal = max(0, $subTotal - $discountAmount);
+            $transactionId = 'TXN-' . strtoupper(Str::random(8));
+
+            $booking = Booking::create([
+                'booking_reference' => 'SP-' . strtoupper(Str::random(6)),
+                'user_id'           => $validated['user_id'],
+                'flight_id'         => $flight->id,
+                'passenger_name'    => $validated['passenger_name'],
+                'passenger_email'   => $validated['passenger_email'],
+                'passport_nid'      => $validated['passport_nid'] ?? null,
+                'passenger_phone'   => $validated['passenger_phone'] ?? null,
+                'emergency_contact' => $validated['emergency_contact'] ?? null,
+                'seat_numbers'      => implode(', ', $seatNumbers),
+                'baggage_allowance' => $validated['baggage_allowance'] ?? '20kg Standard',
+                'promo_code'        => $promoCode,
+                'discount_amount'   => $discountAmount,
+                'total_price'       => $finalTotal,
+                'payment_method'    => $validated['payment_method'],
+                'transaction_id'    => $transactionId,
+                'payment_status'    => 'paid',
+                'status'            => 'confirmed',
+            ]);
+
+            $flight->decrement('available_seats', $seats->count());
+
+            return response()->json([
+                'status'  => true,
+                'message' => 'Payment verified and booking confirmed!',
+                'booking' => $booking->load('flight'),
+            ], 201);
+        });
+    }
+
+    // Submit cancellation & refund request for Admin approval
+    public function cancelBooking(Request $request, $bookingId)
+    {
+        $validated = $request->validate([
+            'user_id' => 'required|exists:users,id',
+        ]);
+
+        $booking = Booking::where('id', $bookingId)
+            ->where('user_id', $validated['user_id'])
+            ->firstOrFail();
+
+        if ($booking->status === 'cancelled') {
+            return response()->json([
+                'status'  => false,
+                'message' => 'This ticket is already cancelled.',
+            ], 400);
+        }
+
+        if ($booking->status === 'cancel_requested') {
+            return response()->json([
+                'status'  => false,
+                'message' => 'Cancellation request is already pending admin approval.',
+            ], 400);
+        }
+
+        $booking->update([
+            'status'         => 'cancel_requested',
+            'payment_status' => 'refund_pending',
+        ]);
+
+        return response()->json([
+            'status'  => true,
+            'message' => 'Cancellation & refund request submitted. Awaiting Admin approval.',
+            'booking' => $booking,
+        ]);
+    }
+
+    // Booked tickets for user
+    public function userBookings($userId)
+    {
+        $bookings = Booking::with('flight')
+            ->where('user_id', $userId)
+            ->latest()
+            ->get();
+
+        return response()->json([
+            'status'   => true,
+            'bookings' => $bookings,
+        ]);
+    }
+}
