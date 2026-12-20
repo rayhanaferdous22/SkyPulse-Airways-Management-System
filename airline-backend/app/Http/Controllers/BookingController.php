@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Booking;
 use App\Models\Flight;
 use App\Models\Seat;
+use App\Services\DynamicPricingService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -45,6 +46,15 @@ class BookingController extends Controller
             Seat::insert($newSeats);
             $seats = Seat::where('flight_id', $flight->id)->orderBy('id')->get();
         }
+
+        // Dynamic Pricing যুক্ত করা হচ্ছে যাতে সিট সিলেকশন পেজেও লাইভ দাম দেখায়
+        $pricingService = new DynamicPricingService();
+        $flight->pricing = $pricingService->calculatePrice(
+            (float) $flight->price,
+            (int) ($flight->total_seats ?? 24),
+            (int) $flight->available_seats,
+            $flight->departure_time
+        );
 
         return response()->json([
             'status' => true,
@@ -134,13 +144,22 @@ class BookingController extends Controller
                 }
             }
 
-            $basePrice     = (float) $flight->price;
-            $businessPrice = (float) ($flight->business_price ?? round($basePrice * 1.6, 2));
+            // Server-side Dynamic Pricing Calculation
+            $pricingService = new DynamicPricingService();
+            $pricing = $pricingService->calculatePrice(
+                (float) $flight->price,
+                (int) ($flight->total_seats ?? 24),
+                (int) $flight->available_seats,
+                $flight->departure_time
+            );
+
+            $economyPrice  = (float) $pricing['dynamic_price'];
+            $businessPrice = round($economyPrice * 1.6, 2);
             $seatTotal     = 0;
             $seatNumbers   = [];
 
             foreach ($seats as $seat) {
-                $seatTotal += ($seat->class === 'business') ? $businessPrice : $basePrice;
+                $seatTotal += ($seat->class === 'business') ? $businessPrice : $economyPrice;
                 $seatNumbers[] = $seat->seat_number;
 
                 $seat->update([
@@ -193,6 +212,7 @@ class BookingController extends Controller
                 'status'  => true,
                 'message' => 'Payment verified and booking confirmed!',
                 'booking' => $booking->load('flight'),
+                'pricing' => $pricing,
             ], 201);
         });
     }
