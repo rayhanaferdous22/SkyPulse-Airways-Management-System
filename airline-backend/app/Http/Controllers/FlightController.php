@@ -3,6 +3,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use App\Models\Flight;
+use App\Services\DynamicPricingService;
 use Carbon\Carbon;
 
 class FlightController extends Controller
@@ -29,12 +30,28 @@ class FlightController extends Controller
 
         $flights = $query->orderBy('departure_time', 'asc')->get();
 
-        // ইউজার যদি নির্দিষ্ট Origin, Destination এবং Date দেয় কিন্তু ওই তারিখে ডাটাবেসে ফ্লাইট না থাকে,
-        // তাহলে স্বয়ংক্রিয়ভাবে ওই রুট ও তারিখের জন্য লাইভ ফ্লাইট শিডিউল জেনারেট করে ডাটাবেসে সেভ করবে
+        // ইউজার যদি নির্দিষ্ট Origin, Destination এবং Date দেয় কিন্তু ওই তারিখে ডাটাবেসে ফ্লাইট না থাকে,
+        // তাহলে স্বয়ংক্রিয়ভাবে ওই রুট ও তারিখের জন্য লাইভ ফ্লাইট শিডিউল জেনারেট করে ডাটাবেসে সেভ করবে
         if ($flights->isEmpty() && $origin !== '' && $destination !== '' && strcasecmp($origin, $destination) !== 0) {
             $targetDate = $date !== '' ? $date : Carbon::tomorrow()->toDateString();
             $flights = $this->generateFlightsForRoute($origin, $destination, $targetDate);
         }
+
+        // Dynamic Pricing হিসাব করে প্রতিটি ফ্লাইটের সাথে যুক্ত করা হচ্ছে
+        $pricingService = new DynamicPricingService();
+        $totalSeats = 24; // আপনার generateFlightsForRoute-এ প্রতিটি ফ্লাইটে 24টি সিট দেওয়া আছে
+
+        $flights->transform(function ($flight) use ($pricingService, $totalSeats) {
+            $pricing = $pricingService->calculatePrice(
+                (float) $flight->price,
+                (int) ($flight->total_seats ?? $totalSeats),
+                (int) $flight->available_seats,
+                $flight->departure_time
+            );
+
+            $flight->pricing = $pricing;
+            return $flight;
+        });
 
         return response()->json([
             'status' => true,
