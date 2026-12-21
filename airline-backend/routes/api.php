@@ -89,56 +89,10 @@ Route::delete('/users/{id}/avatar', function ($id) {
     ]);
 });
 
-// Public / Passenger Flight & Seat Routes
+// Public / Passenger Flight & Seat Routes (Now connected to BookingController)
 Route::get('/flights/search', [FlightController::class, 'search']);
-
-Route::get('/flights/{id}/seats', function ($id) {
-    $flight = DB::table('flights')->where('id', $id)->first();
-    if (!$flight) {
-        return response()->json(['status' => false, 'message' => 'Flight not found'], 404);
-    }
-
-    $seats = DB::table('seats')->where('flight_id', $id)->get();
-
-    // Auto-generate 24 seats (4 rows x A-F) if missing for this flight
-    if ($seats->isEmpty()) {
-        $rows = [1, 2, 3, 4];
-        $cols = ['A', 'B', 'C', 'D', 'E', 'F'];
-        $insertData = [];
-        foreach ($rows as $row) {
-            $class = $row === 1 ? 'Business' : 'Economy';
-            foreach ($cols as $col) {
-                $insertData[] = [
-                    'flight_id'   => $id,
-                    'seat_number' => $row . $col,
-                    'class'       => $class,
-                    'is_booked'   => false,
-                    'created_at'  => now(),
-                    'updated_at'  => now(),
-                ];
-            }
-        }
-        DB::table('seats')->insert($insertData);
-        $seats = DB::table('seats')->where('flight_id', $id)->get();
-    }
-
-    return response()->json([
-        'status' => true,
-        'seats'  => $seats,
-    ]);
-});
-
-Route::post('/seats/{id}/lock', function (Request $request, $id) {
-    $seat = DB::table('seats')->where('id', $id)->first();
-    if (!$seat) {
-        return response()->json(['status' => false, 'message' => 'Seat not found'], 404);
-    }
-    return response()->json([
-        'status'  => true,
-        'message' => 'Seat selection updated',
-        'seat'    => $seat,
-    ]);
-});
+Route::get('/flights/{id}/seats', [BookingController::class, 'getSeats']);
+Route::post('/seats/{id}/lock', [BookingController::class, 'toggleLock']);
 
 // Dynamic Airports Endpoint
 Route::get('/airports', function () {
