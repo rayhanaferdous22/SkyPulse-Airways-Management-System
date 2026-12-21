@@ -1119,13 +1119,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
         <div style={{ backgroundColor: palette.cardBg, border: palette.cardBorder, borderRadius: '16px', padding: '24px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
             <h3 style={{ margin: 0, color: palette.headingAccent }}>🎫 My Booked Tickets & Refund Status</h3>
-            <button
-              type="button"
-              onClick={() => fetchUserBookings(true)}
-              style={{ padding: '7px 14px', borderRadius: '8px', border: '1px solid #0284c7', background: 'transparent', color: palette.priceAccent, fontWeight: '700', cursor: 'pointer', fontSize: '0.82rem' }}
-            >
-              🔄 Refresh Status
-            </button>
           </div>
 
           {bookingsLoading ? (
@@ -1159,11 +1152,11 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
-                      flexWrap: 'wrap',
-                      gap: '16px',
+                      gap: '20px',
                     }}
                   >
-                    <div>
+                    {/* বাম পাশ: flex: 1 এবং minWidth: 0 দেওয়ায় লম্বা সিট লিস্ট নিচে র‍্যাপ হবে */}
+                    <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '6px' }}>
                         <span style={{ fontWeight: '800', fontSize: '1rem', color: palette.headingAccent }}>
                           PNR: {booking.booking_reference}
@@ -1187,7 +1180,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                       <div style={{ fontSize: '1.05rem', fontWeight: '700' }}>
                         {booking.flight?.origin} ➔ {booking.flight?.destination} ({booking.flight?.flight_number})
                       </div>
-                      <div style={{ fontSize: '0.84rem', color: palette.textSecondary, marginTop: '4px' }}>
+                      <div style={{ fontSize: '0.84rem', color: palette.textSecondary, marginTop: '4px', lineHeight: '1.5', wordBreak: 'break-word' }}>
                         Passenger: <strong>{booking.passenger_name}</strong>
                         {booking.passport_nid ? ` • ID: ${booking.passport_nid}` : ''} • Seats: <strong>{booking.seat_numbers}</strong> • Dep: <strong>{booking.flight?.departure_time}</strong>
                       </div>
@@ -1198,12 +1191,13 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                       )}
                     </div>
 
-                    <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '8px' }}>
+                    {/* ডান পাশ: flexShrink: 0 দেওয়ায় দাম ও বাটন সবসময় ডান দিকে স্থির থাকবে */}
+                    <div style={{ flexShrink: 0, textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '8px' }}>
                       <div style={{ fontSize: '1.25rem', fontWeight: '900', color: isCancelled ? '#ef4444' : palette.priceAccent }}>
                         {formatPrice(booking.total_price)}
                       </div>
 
-                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'nowrap' }}>
                         <button
                           type="button"
                           onClick={() => handleDownloadReceipt(booking)}
@@ -1216,6 +1210,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                             fontWeight: '700',
                             fontSize: '0.82rem',
                             cursor: 'pointer',
+                            whiteSpace: 'nowrap',
                           }}
                         >
                           📄 E-Ticket / Receipt
@@ -1235,6 +1230,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                               fontWeight: '700',
                               fontSize: '0.82rem',
                               cursor: 'pointer',
+                              whiteSpace: 'nowrap',
                             }}
                           >
                             {cancellingId === booking.id ? 'Submitting...' : 'Cancel Ticket'}
