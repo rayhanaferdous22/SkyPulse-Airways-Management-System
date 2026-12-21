@@ -54,6 +54,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const [destination, setDestination] = useState('');
   const [date, setDate] = useState('');
   const [routeType, setRouteType] = useState('all');
+  const [scheduleFilter, setScheduleFilter] = useState('upcoming'); // 'upcoming' | 'history'
   const [flights, setFlights] = useState([]);
   const [loading, setLoading] = useState(false);
 
@@ -673,10 +674,20 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     destination.trim() !== '' &&
     origin.trim().toLowerCase() === destination.trim().toLowerCase();
 
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+
   const filteredFlights = flights.filter((flight) => {
     const isInternational = flight.airline.toLowerCase().includes('international');
     if (routeType === 'domestic' && isInternational) return false;
     if (routeType === 'international' && !isInternational) return false;
+
+    const depDate = new Date(flight.departure_time.replace(' ', 'T'));
+    const isPastFlight = depDate < todayStart;
+
+    if (scheduleFilter === 'upcoming' && isPastFlight) return false;
+    if (scheduleFilter === 'history' && !isPastFlight) return false;
+
     return true;
   });
 
@@ -821,7 +832,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                 🌍 Any-Route & Any-Date Live Flight Search
               </h3>
 
-              <div style={{ display: 'flex', gap: '8px' }}>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                 {['all', 'domestic', 'international'].map((type) => {
                   const active = routeType === type;
                   return (
@@ -845,6 +856,43 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                     </button>
                   );
                 })}
+
+                {/* Upcoming vs Past Flights Filter Tabs */}
+                <div style={{ display: 'flex', gap: '8px', marginLeft: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setScheduleFilter('upcoming')}
+                    style={{
+                      padding: '6px 14px',
+                      borderRadius: '20px',
+                      border: scheduleFilter === 'upcoming' ? '2px solid #10b981' : (isLight ? '1.5px solid #94a3b8' : '1px solid #475569'),
+                      backgroundColor: scheduleFilter === 'upcoming' ? '#10b981' : (isLight ? '#e2e8f0' : '#1e293b'),
+                      color: scheduleFilter === 'upcoming' ? '#ffffff' : palette.textPrimary,
+                      fontWeight: 'bold',
+                      fontSize: '0.8rem',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    🟢 Available (Today + 15d)
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setScheduleFilter('history')}
+                    style={{
+                      padding: '6px 14px',
+                      borderRadius: '20px',
+                      border: scheduleFilter === 'history' ? '2px solid #64748b' : (isLight ? '1.5px solid #94a3b8' : '1px solid #475569'),
+                      backgroundColor: scheduleFilter === 'history' ? '#475569' : (isLight ? '#e2e8f0' : '#1e293b'),
+                      color: scheduleFilter === 'history' ? '#ffffff' : palette.textPrimary,
+                      fontWeight: 'bold',
+                      fontSize: '0.8rem',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    📜 Past Flights (Last 30d)
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -949,101 +997,118 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
             </div>
           ) : filteredFlights.length === 0 ? (
             <div style={{ backgroundColor: palette.cardBg, border: palette.cardBorder, borderRadius: '14px', padding: '40px', textAlign: 'center' }}>
-              <h4 style={{ margin: '0 0 8px' }}>No matching flights found</h4>
+              <h4 style={{ margin: '0 0 8px' }}>
+                {scheduleFilter === 'history' ? 'No past flights found' : 'No matching upcoming flights found'}
+              </h4>
               <p style={{ margin: 0, color: palette.textSecondary }}>Try resetting search fields or choosing a different route.</p>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              {filteredFlights.map((flight) => (
-                <div
-                  key={flight.id}
-                  style={{
-                    backgroundColor: palette.cardBg,
-                    border: palette.cardBorder,
-                    borderRadius: '14px',
-                    padding: '20px 24px',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    gap: '16px',
-                  }}
-                >
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
-                      <span style={{ fontWeight: '800', fontSize: '1.05rem', color: palette.headingAccent }}>{flight.airline}</span>
-                      <span style={{ fontSize: '0.78rem', padding: '2px 8px', borderRadius: '6px', backgroundColor: palette.subPanelBg, fontWeight: '700' }}>
-                        {flight.flight_number}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: '1.15rem', fontWeight: '800' }}>
-                      {flight.origin} <span style={{ color: '#0284c7' }}>➔</span> {flight.destination}
-                    </div>
-                    <div style={{ fontSize: '0.85rem', color: palette.textSecondary, marginTop: '4px' }}>
-                      Dep: <strong>{flight.departure_time}</strong> • Arr: <strong>{flight.arrival_time}</strong>
-                    </div>
-                  </div>
-
-                  <div style={{ textAlign: 'right' }}>
-                    {/* Dynamic Pricing Badge */}
-                    {flight.pricing?.badge && (
-                      <span
-                        style={{
-                          display: 'inline-block',
-                          marginBottom: '6px',
-                          padding: '3px 10px',
-                          borderRadius: '999px',
-                          fontSize: '0.72rem',
-                          fontWeight: '800',
-                          backgroundColor: flight.pricing.is_discount
-                            ? 'rgba(16, 185, 129, 0.2)'
-                            : 'rgba(245, 158, 11, 0.2)',
-                          color: flight.pricing.is_discount ? '#10b981' : '#f59e0b',
-                          border: `1px solid ${flight.pricing.is_discount ? '#10b981' : '#f59e0b'}`,
-                        }}
-                      >
-                        {flight.pricing.is_discount ? '🔥 ' : '⚡ '}
-                        {flight.pricing.badge}
-                      </span>
-                    )}
-
-                    <div style={{ fontSize: '0.78rem', color: palette.textSecondary }}>
-                      Economy Starting From
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: '8px' }}>
-                      {flight.pricing && flight.pricing.base_price !== flight.pricing.dynamic_price && (
-                        <span style={{ fontSize: '0.95rem', color: '#94a3b8', textDecoration: 'line-through' }}>
-                          {formatPrice(flight.pricing.base_price)}
+              {filteredFlights.map((flight) => {
+                const isPast = new Date(flight.departure_time.replace(' ', 'T')) < todayStart;
+                return (
+                  <div
+                    key={flight.id}
+                    style={{
+                      backgroundColor: palette.cardBg,
+                      border: palette.cardBorder,
+                      borderRadius: '14px',
+                      padding: '20px 24px',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '16px',
+                      opacity: isPast ? 0.85 : 1,
+                    }}
+                  >
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
+                        <span style={{ fontWeight: '800', fontSize: '1.05rem', color: palette.headingAccent }}>{flight.airline}</span>
+                        <span style={{ fontSize: '0.78rem', padding: '2px 8px', borderRadius: '6px', backgroundColor: palette.subPanelBg, fontWeight: '700' }}>
+                          {flight.flight_number}
                         </span>
-                      )}
-                      <div style={{ fontSize: '1.45rem', fontWeight: '900', color: palette.priceAccent }}>
-                        {formatPrice(getEconomyPrice(flight))}
+                        {isPast && (
+                          <span style={{ fontSize: '0.72rem', padding: '2px 8px', borderRadius: '999px', backgroundColor: 'rgba(100, 116, 139, 0.25)', color: '#94a3b8', fontWeight: '800' }}>
+                            DEPARTED
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: '1.15rem', fontWeight: '800' }}>
+                        {flight.origin} <span style={{ color: '#0284c7' }}>➔</span> {flight.destination}
+                      </div>
+                      <div style={{ fontSize: '0.85rem', color: palette.textSecondary, marginTop: '4px' }}>
+                        Dep: <strong>{flight.departure_time}</strong> • Arr: <strong>{flight.arrival_time}</strong>
                       </div>
                     </div>
 
-                    <div style={{ fontSize: '0.8rem', marginBottom: '10px', color: Number(flight.available_seats) <= 5 ? '#ef4444' : '#10b981', fontWeight: '700' }}>
-                      {flight.available_seats} Seats Left
+                    <div style={{ textAlign: 'right' }}>
+                      {/* Dynamic Pricing Badge */}
+                      {!isPast && flight.pricing?.badge && (
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            marginBottom: '6px',
+                            padding: '3px 10px',
+                            borderRadius: '999px',
+                            fontSize: '0.72rem',
+                            fontWeight: '800',
+                            backgroundColor: flight.pricing.is_discount
+                              ? 'rgba(16, 185, 129, 0.2)'
+                              : 'rgba(245, 158, 11, 0.2)',
+                            color: flight.pricing.is_discount ? '#10b981' : '#f59e0b',
+                            border: `1px solid ${flight.pricing.is_discount ? '#10b981' : '#f59e0b'}`,
+                          }}
+                        >
+                          {flight.pricing.is_discount ? '🔥 ' : '⚡ '}
+                          {flight.pricing.badge}
+                        </span>
+                      )}
+
+                      <div style={{ fontSize: '0.78rem', color: palette.textSecondary }}>
+                        Economy Starting From
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: '8px' }}>
+                        {!isPast && flight.pricing && flight.pricing.base_price !== flight.pricing.dynamic_price && (
+                          <span style={{ fontSize: '0.95rem', color: '#94a3b8', textDecoration: 'line-through' }}>
+                            {formatPrice(flight.pricing.base_price)}
+                          </span>
+                        )}
+                        <div style={{ fontSize: '1.45rem', fontWeight: '900', color: isPast ? palette.textSecondary : palette.priceAccent }}>
+                          {formatPrice(getEconomyPrice(flight))}
+                        </div>
+                      </div>
+
+                      <div style={{ fontSize: '0.8rem', marginBottom: '10px', color: isPast ? '#94a3b8' : Number(flight.available_seats) <= 5 ? '#ef4444' : '#10b981', fontWeight: '700' }}>
+                        {isPast ? 'Completed Flight' : `${flight.available_seats} Seats Left`}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isPast || Number(flight.available_seats) <= 0}
+                        onClick={() => openSeatModal(flight)}
+                        style={{
+                          padding: '10px 20px',
+                          borderRadius: '10px',
+                          border: 'none',
+                          background: isPast || Number(flight.available_seats) <= 0
+                            ? '#64748b'
+                            : 'linear-gradient(135deg, #0284c7, #0ea5e9)',
+                          color: '#fff',
+                          fontWeight: '700',
+                          cursor: isPast || Number(flight.available_seats) <= 0 ? 'not-allowed' : 'pointer',
+                        }}
+                      >
+                        {isPast
+                          ? 'Departed (History)'
+                          : Number(flight.available_seats) <= 0
+                          ? 'Sold Out'
+                          : 'Select Seats & Book'}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      disabled={Number(flight.available_seats) <= 0}
-                      onClick={() => openSeatModal(flight)}
-                      style={{
-                        padding: '10px 20px',
-                        borderRadius: '10px',
-                        border: 'none',
-                        background: Number(flight.available_seats) <= 0 ? '#64748b' : 'linear-gradient(135deg, #0284c7, #0ea5e9)',
-                        color: '#fff',
-                        fontWeight: '700',
-                        cursor: Number(flight.available_seats) <= 0 ? 'not-allowed' : 'pointer',
-                      }}
-                    >
-                      {Number(flight.available_seats) <= 0 ? 'Sold Out' : 'Select Seats & Book'}
-                    </button>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </>
