@@ -41,6 +41,21 @@ const BAGGAGE_OPTIONS = [
   { id: '40kg Heavy (+20kg)', label: '40kg Heavy (+20kg)', fee: 2800 },
 ];
 
+// Card Brand Detection Helper
+function detectCardBrand(cardNumber) {
+  const digits = (cardNumber || '').replace(/\D/g, '');
+  if (/^4/.test(digits)) {
+    return { name: 'VISA', gradient: 'linear-gradient(135deg, #1e3a8a 0%, #2563eb 55%, #0ea5e9 100%)', badgeColor: '#93c5fd' };
+  }
+  if (/^(5[1-5]|2[2-7])/.test(digits)) {
+    return { name: 'Mastercard', gradient: 'linear-gradient(135deg, #7c2d12 0%, #dc2626 55%, #f59e0b 100%)', badgeColor: '#fde68a' };
+  }
+  if (/^3[47]/.test(digits)) {
+    return { name: 'AMEX', gradient: 'linear-gradient(135deg, #064e3b 0%, #059669 60%, #10b981 100%)', badgeColor: '#a7f3d0' };
+  }
+  return { name: 'CARD', gradient: 'linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #334155 100%)', badgeColor: '#cbd5e1' };
+}
+
 export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout }) {
   const [activeTab, setActiveTab] = useState('search');
   const [currency, setCurrency] = useState('BDT');
@@ -65,6 +80,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const [selectedSeatIds, setSelectedSeatIds] = useState([]);
   const [seatLoading, setSeatLoading] = useState(false);
   const [bookingLoading, setBookingLoading] = useState(false);
+  const [paymentStatusText, setPaymentStatusText] = useState('');
   const [passengerName, setPassengerName] = useState(user?.name || '');
   const [passengerEmail, setPassengerEmail] = useState(user?.email || '');
   const [passportNid, setPassportNid] = useState('');
@@ -390,6 +406,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     setCheckoutStep('seats');
     setSelectedSeatIds([]);
     setSeatError('');
+    setPaymentStatusText('');
     setSelectedBaggage(BAGGAGE_OPTIONS[0]);
     setPromoInput('');
     setAppliedPromo(null);
@@ -436,6 +453,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     setSeats([]);
     setSelectedSeatIds([]);
     setSeatError('');
+    setPaymentStatusText('');
   };
 
   const handleSeatClick = async (seat) => {
@@ -560,15 +578,16 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
 
     if (paymentMethod === 'Card') {
       const rawCard = cardNumber.replace(/\s/g, '');
-      if (rawCard.length < 16) {
-        setSeatError('Please enter a valid 16-digit card number.');
+      if (rawCard.length < 15) {
+        setSeatError('Please enter a valid 15 or 16-digit card number.');
         return;
       }
       if (cardExpiry.length < 5 || cardCvv.length < 3) {
-        setSeatError('Please enter valid expiry date (MM/YY) and 3-digit CVV.');
+        setSeatError('Please enter valid expiry date (MM/YY) and 3 or 4-digit CVV.');
         return;
       }
-      finalMethod = `Card (•••• ${rawCard.slice(-4)})`;
+      const brand = detectCardBrand(cardNumber);
+      finalMethod = `${brand.name} (•••• ${rawCard.slice(-4)})`;
       accountRef = rawCard.slice(-4);
     } else if (paymentMethod === 'Mobile Banking') {
       if (mobileNumber.replace(/\D/g, '').length < 11) {
@@ -593,8 +612,14 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     setBookingLoading(true);
 
     try {
-      await new Promise((resolve) => setTimeout(resolve, 900));
+      // Professional multi-step processing feedback
+      setPaymentStatusText('🔒 Connecting to secure gateway...');
+      await new Promise((resolve) => setTimeout(resolve, 450));
 
+      setPaymentStatusText('💳 Verifying card & amount...');
+      await new Promise((resolve) => setTimeout(resolve, 500));
+
+      setPaymentStatusText('🎫 Issuing E-Ticket...');
       const res = await api.post('/bookings', {
         user_id: user.id,
         flight_id: selectedFlight.id,
@@ -617,12 +642,14 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
         setSelectedFlight(null);
         setCheckoutStep('seats');
         setSelectedSeatIds([]);
+        setPaymentStatusText('');
         fetchFlights({ origin, destination, date }, false);
         setActiveTab('bookings');
         fetchUserBookings(true);
       }
     } catch (err) {
       setSeatError(err.response?.data?.message || 'Payment authorization failed. Please try again.');
+      setPaymentStatusText('');
     } finally {
       setBookingLoading(false);
     }
@@ -703,6 +730,14 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     .slice(0, 2);
 
   const holdingCount = myBookings.filter((b) => b.status === 'cancel_requested').length;
+  const cardBrand = detectCardBrand(cardNumber);
+
+  // Formatted display number for virtual card preview
+  const previewCardNumber = (() => {
+    const digits = cardNumber.replace(/\D/g, '');
+    const padded = (digits + '••••••••••••••••').slice(0, 16);
+    return padded.replace(/(.{4})/g, '$1 ').trim();
+  })();
 
   return (
     <div style={{ width: '100%', maxWidth: '1050px', margin: '0 auto', color: palette.textPrimary }}>
@@ -1155,7 +1190,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                       gap: '20px',
                     }}
                   >
-                    {/* বাম পাশ: flex: 1 এবং minWidth: 0 দেওয়ায় লম্বা সিট লিস্ট নিচে র‍্যাপ হবে */}
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '6px' }}>
                         <span style={{ fontWeight: '800', fontSize: '1rem', color: palette.headingAccent }}>
@@ -1191,7 +1225,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                       )}
                     </div>
 
-                    {/* ডান পাশ: flexShrink: 0 দেওয়ায় দাম ও বাটন সবসময় ডান দিকে স্থির থাকবে */}
                     <div style={{ flexShrink: 0, textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '8px' }}>
                       <div style={{ fontSize: '1.25rem', fontWeight: '900', color: isCancelled ? '#ef4444' : palette.priceAccent }}>
                         {formatPrice(booking.total_price)}
@@ -1367,7 +1400,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
           document.body
         )}
 
-      {/* 2-COLUMN CABIN SEAT MAP & PASSENGER REGISTRATION MODAL (13.11.2026) */}
+      {/* 2-COLUMN CABIN SEAT MAP & PROFESSIONAL CHECKOUT MODAL */}
       {selectedFlight &&
         createPortal(
           <div
@@ -1388,7 +1421,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
               onClick={(e) => e.stopPropagation()}
               style={{
                 width: '100%',
-                maxWidth: '920px',
+                maxWidth: '940px',
                 maxHeight: '94vh',
                 overflowY: 'auto',
                 backgroundColor: palette.modalBg,
@@ -1403,7 +1436,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: isLight ? '1px solid #cbd5e1' : '1px solid #334155', paddingBottom: '14px', marginBottom: '18px' }}>
                 <div>
                   <span style={{ fontSize: '0.75rem', fontWeight: '800', letterSpacing: '1px', color: palette.priceAccent, textTransform: 'uppercase' }}>
-                    {checkoutStep === 'seats' ? 'Step 1 of 2 • Interactive Aircraft Cabin & Passenger Registration' : 'Step 2 of 2 • Secure Payment Gateway'}
+                    {checkoutStep === 'seats' ? 'Step 1 of 2 • Interactive Aircraft Cabin & Passenger Registration' : 'Step 2 of 2 • SkyPulse Pay • Secure Checkout'}
                   </span>
                   <h3 style={{ margin: '4px 0 0', fontSize: '1.25rem', color: palette.headingAccent }}>
                     ✈️ {selectedFlight.airline} ({selectedFlight.flight_number}) — {selectedFlight.origin} ➔ {selectedFlight.destination}
@@ -1451,7 +1484,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                           ▲ Front / Cockpit ▲
                         </div>
 
-                        {/* Legend */}
                         <div style={{ display: 'flex', justifyContent: 'center', gap: '14px', fontSize: '0.78rem', marginBottom: '16px', flexWrap: 'wrap' }}>
                           <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                             <span style={{ width: '12px', height: '12px', borderRadius: '3px', background: '#059669', display: 'inline-block' }} /> Available
@@ -1464,14 +1496,12 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                           </span>
                         </div>
 
-                        {/* Column Headers (A B C | AISLE | D E F) */}
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 42px) 26px repeat(3, 42px)', justifyContent: 'center', gap: '6px', marginBottom: '8px', fontSize: '0.75rem', fontWeight: '800', color: palette.textSecondary }}>
                           <span>A</span><span>B</span><span>C</span>
                           <span></span>
                           <span>D</span><span>E</span><span>F</span>
                         </div>
 
-                        {/* Cabin Rows with Center Aisle */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                           {seatRows.map((row, rIdx) => {
                             const leftSeats = row.slice(0, 3);
@@ -1546,7 +1576,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                         </div>
                       </div>
 
-                      {/* RIGHT COLUMN: COMPLETE PASSENGER REGISTRATION FORM (13.11.2026) & FARE SUMMARY */}
+                      {/* RIGHT COLUMN: COMPLETE PASSENGER REGISTRATION FORM & FARE SUMMARY */}
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                         <div style={{ backgroundColor: palette.subPanelBg, border: palette.subPanelBorder, borderRadius: '14px', padding: '16px' }}>
                           <div style={{ fontSize: '0.82rem', fontWeight: '800', color: palette.headingAccent, marginBottom: '10px', textTransform: 'uppercase' }}>
@@ -1616,7 +1646,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                           </div>
                         </div>
 
-                        {/* Live Fare Breakdown Card */}
                         <div style={{ backgroundColor: palette.subPanelBg, border: palette.subPanelBorder, borderRadius: '14px', padding: '16px' }}>
                           <div style={{ fontSize: '0.82rem', fontWeight: '800', color: palette.headingAccent, marginBottom: '10px', textTransform: 'uppercase' }}>
                             Booking Summary
@@ -1667,12 +1696,18 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                   )}
                 </form>
               ) : (
+                /* STEP 2: PROFESSIONAL PAYMENT GATEWAY UI */
                 <form onSubmit={handleProcessPaymentAndBook}>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '22px' }}>
-                    {/* LEFT: PAYMENT METHOD FORM */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))', gap: '24px', alignItems: 'start' }}>
+                    {/* LEFT: VIRTUAL CARD PREVIEW & PAYMENT METHOD FORM */}
                     <div style={{ backgroundColor: palette.subPanelBg, border: palette.subPanelBorder, borderRadius: '14px', padding: '18px' }}>
-                      <div style={{ fontSize: '0.82rem', fontWeight: '800', color: palette.headingAccent, marginBottom: '12px', textTransform: 'uppercase' }}>
-                        Select Payment Method
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                        <span style={{ fontSize: '0.82rem', fontWeight: '800', color: palette.headingAccent, textTransform: 'uppercase' }}>
+                          Select Payment Method
+                        </span>
+                        <span style={{ fontSize: '0.72rem', fontWeight: '700', color: '#10b981', background: 'rgba(16, 185, 129, 0.14)', padding: '3px 8px', borderRadius: '999px' }}>
+                          🔒 SSL Secured
+                        </span>
                       </div>
 
                       <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
@@ -1699,42 +1734,155 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                       </div>
 
                       {paymentMethod === 'Card' && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                          <input placeholder="Card Number (16 digits)" value={cardNumber} onChange={(e) => handleCardNumberChange(e.target.value)} style={inputStyle(theme)} />
-                          <input placeholder="Card Holder Name" value={cardHolder} onChange={(e) => setCardHolder(e.target.value)} style={inputStyle(theme)} />
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                          {/* LIVE VIRTUAL CREDIT CARD PREVIEW */}
+                          <div style={{
+                            background: cardBrand.gradient,
+                            color: '#ffffff',
+                            borderRadius: '14px',
+                            padding: '18px 20px',
+                            boxShadow: '0 10px 24px rgba(0,0,0,0.35)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '16px',
+                            position: 'relative',
+                            overflow: 'hidden',
+                            transition: 'background 0.3s ease',
+                          }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              {/* Chip Icon */}
+                              <div style={{
+                                width: '38px',
+                                height: '26px',
+                                borderRadius: '5px',
+                                background: 'linear-gradient(135deg, #fde68a, #d97706)',
+                                border: '1px solid rgba(255,255,255,0.4)',
+                              }} />
+                              <span style={{
+                                fontSize: '1.05rem',
+                                fontWeight: '900',
+                                letterSpacing: '1.5px',
+                                color: cardBrand.badgeColor,
+                                fontStyle: cardBrand.name === 'VISA' ? 'italic' : 'normal',
+                              }}>
+                                {cardBrand.name}
+                              </span>
+                            </div>
+
+                            <div style={{
+                              fontSize: '1.18rem',
+                              fontWeight: '700',
+                              letterSpacing: '2.5px',
+                              fontFamily: 'monospace',
+                            }}>
+                              {previewCardNumber}
+                            </div>
+
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+                              <div>
+                                <div style={{ fontSize: '0.62rem', opacity: 0.75, textTransform: 'uppercase' }}>Card Holder</div>
+                                <div style={{ fontSize: '0.88rem', fontWeight: '700', textTransform: 'uppercase' }}>
+                                  {cardHolder.trim() || 'YOUR NAME'}
+                                </div>
+                              </div>
+                              <div style={{ textAlign: 'right' }}>
+                                <div style={{ fontSize: '0.62rem', opacity: 0.75, textTransform: 'uppercase' }}>Expires</div>
+                                <div style={{ fontSize: '0.88rem', fontWeight: '700', fontFamily: 'monospace' }}>
+                                  {cardExpiry || 'MM/YY'}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>
+                              Card Number * <span style={{ color: '#94a3b8', fontWeight: '500' }}>(4242... for Visa, 5100... for MC)</span>
+                            </label>
+                            <input
+                              placeholder="1234 5678 9012 3456"
+                              value={cardNumber}
+                              onChange={(e) => handleCardNumberChange(e.target.value)}
+                              style={{ ...inputStyle(theme), fontFamily: 'monospace', letterSpacing: '1px' }}
+                            />
+                          </div>
+
+                          <div>
+                            <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>Card Holder Name *</label>
+                            <input
+                              placeholder="Card Holder Name"
+                              value={cardHolder}
+                              onChange={(e) => setCardHolder(e.target.value)}
+                              style={inputStyle(theme)}
+                            />
+                          </div>
+
                           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                            <input placeholder="MM/YY" value={cardExpiry} onChange={(e) => handleExpiryChange(e.target.value)} style={inputStyle(theme)} />
-                            <input type="password" maxLength={4} placeholder="CVV" value={cardCvv} onChange={(e) => setCardCvv(e.target.value)} style={inputStyle(theme)} />
+                            <div>
+                              <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>Expiry Date *</label>
+                              <input
+                                placeholder="MM/YY"
+                                value={cardExpiry}
+                                onChange={(e) => handleExpiryChange(e.target.value)}
+                                style={{ ...inputStyle(theme), fontFamily: 'monospace' }}
+                              />
+                            </div>
+                            <div>
+                              <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>CVV / CVC *</label>
+                              <input
+                                type="password"
+                                maxLength={4}
+                                placeholder="•••"
+                                value={cardCvv}
+                                onChange={(e) => setCardCvv(e.target.value.replace(/\D/g, ''))}
+                                style={{ ...inputStyle(theme), fontFamily: 'monospace' }}
+                              />
+                            </div>
                           </div>
                         </div>
                       )}
 
                       {paymentMethod === 'Mobile Banking' && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                          <select value={mobileWallet} onChange={(e) => setMobileWallet(e.target.value)} style={inputStyle(theme)}>
-                            <option value="bKash">bKash</option>
-                            <option value="Nagad">Nagad</option>
-                            <option value="Rocket">Rocket</option>
-                          </select>
-                          <input placeholder="11-digit Wallet Number" value={mobileNumber} onChange={(e) => setMobileNumber(e.target.value)} style={inputStyle(theme)} />
-                          <input type="password" maxLength={5} placeholder="Wallet PIN" value={mobilePin} onChange={(e) => setMobilePin(e.target.value)} style={inputStyle(theme)} />
+                          <div>
+                            <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>Wallet Provider</label>
+                            <select value={mobileWallet} onChange={(e) => setMobileWallet(e.target.value)} style={inputStyle(theme)}>
+                              <option value="bKash">bKash</option>
+                              <option value="Nagad">Nagad</option>
+                              <option value="Rocket">Rocket</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>Mobile Account Number *</label>
+                            <input placeholder="01XXXXXXXXX" value={mobileNumber} onChange={(e) => setMobileNumber(e.target.value)} style={inputStyle(theme)} />
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>Wallet PIN *</label>
+                            <input type="password" maxLength={5} placeholder="•••••" value={mobilePin} onChange={(e) => setMobilePin(e.target.value)} style={inputStyle(theme)} />
+                          </div>
                         </div>
                       )}
 
                       {paymentMethod === 'Bank Transfer' && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                          <input value={bankName} onChange={(e) => setBankName(e.target.value)} style={inputStyle(theme)} />
-                          <input placeholder="Bank Account Number" value={bankAccount} onChange={(e) => setBankAccount(e.target.value)} style={inputStyle(theme)} />
+                          <div>
+                            <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>Bank Name *</label>
+                            <input value={bankName} onChange={(e) => setBankName(e.target.value)} style={inputStyle(theme)} />
+                          </div>
+                          <div>
+                            <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>Account Number *</label>
+                            <input placeholder="Bank Account Number" value={bankAccount} onChange={(e) => setBankAccount(e.target.value)} style={inputStyle(theme)} />
+                          </div>
                         </div>
                       )}
                     </div>
 
-                    {/* RIGHT: PROMO CODE & FINAL BILL */}
+                    {/* RIGHT: PROMO CODE & ITEMIZED SUMMARY */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                      <div style={{ backgroundColor: palette.subPanelBg, border: palette.subPanelBorder, borderRadius: '14px', padding: '16px' }}>
-                        <div style={{ fontSize: '0.82rem', fontWeight: '800', color: palette.headingAccent, marginBottom: '8px', textTransform: 'uppercase' }}>
-                          Promo Code & Final Summary
+                      <div style={{ backgroundColor: palette.subPanelBg, border: palette.subPanelBorder, borderRadius: '14px', padding: '18px' }}>
+                        <div style={{ fontSize: '0.82rem', fontWeight: '800', color: palette.headingAccent, marginBottom: '10px', textTransform: 'uppercase' }}>
+                          Promo Code & Itemized Summary
                         </div>
+
                         <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
                           <input
                             placeholder="SKYPULSE10 or FLY500"
@@ -1752,33 +1900,68 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                             </button>
                           )}
                         </div>
-                        {promoMessage && <div style={{ fontSize: '0.78rem', marginBottom: '10px', fontWeight: '600' }}>{promoMessage}</div>}
+                        {promoMessage && <div style={{ fontSize: '0.78rem', marginBottom: '12px', fontWeight: '600' }}>{promoMessage}</div>}
 
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: '5px' }}>
-                          <span>Subtotal:</span>
-                          <strong>{formatPrice(calculateSubTotalWithBaggage())}</strong>
-                        </div>
-                        {appliedPromo && (
-                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: '5px', color: '#10b981' }}>
-                            <span>Discount ({appliedPromo.code}):</span>
-                            <strong>- {formatPrice(calculateDiscount())}</strong>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', fontSize: '0.86rem' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                            <span style={{ color: palette.textSecondary }}>Seat Fare ({selectedSeatIds.length} Seat{selectedSeatIds.length > 1 ? 's' : ''}):</span>
+                            <strong>{formatPrice(calculateSeatSubtotal())}</strong>
                           </div>
-                        )}
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #64748b' }}>
-                          <span style={{ fontWeight: '800' }}>Net Payable:</span>
-                          <span style={{ fontSize: '1.35rem', fontWeight: '900', color: '#10b981' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                            <span style={{ color: palette.textSecondary }}>Baggage Allowance ({selectedBaggage.id}):</span>
+                            <strong>{formatPrice(selectedBaggage.fee)}</strong>
+                          </div>
+                          {appliedPromo && (
+                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#10b981' }}>
+                              <span>Promo Discount ({appliedPromo.code}):</span>
+                              <strong>- {formatPrice(calculateDiscount())}</strong>
+                            </div>
+                          )}
+                          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                            <span style={{ color: palette.textSecondary }}>Taxes & Fees:</span>
+                            <strong style={{ color: '#10b981' }}>Included</strong>
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '12px', paddingTop: '12px', borderTop: '1px dashed #64748b' }}>
+                          <span style={{ fontWeight: '800', fontSize: '0.96rem' }}>Net Payable:</span>
+                          <span style={{ fontSize: '1.45rem', fontWeight: '900', color: '#10b981' }}>
                             {formatPrice(calculateFinalTotal())}
                           </span>
                         </div>
                       </div>
 
                       <div style={{ display: 'flex', gap: '10px' }}>
-                        <button type="button" onClick={() => setCheckoutStep('seats')} style={{ flex: 1, padding: '12px', borderRadius: '10px', border: '1px solid #64748b', background: 'transparent', color: 'inherit', fontWeight: '700', cursor: 'pointer' }}>
+                        <button
+                          type="button"
+                          disabled={bookingLoading}
+                          onClick={() => setCheckoutStep('seats')}
+                          style={{ flex: 1, padding: '12px', borderRadius: '10px', border: '1px solid #64748b', background: 'transparent', color: 'inherit', fontWeight: '700', cursor: bookingLoading ? 'not-allowed' : 'pointer' }}
+                        >
                           ← Back to Seats
                         </button>
-                        <button type="submit" disabled={bookingLoading} style={{ flex: 2, padding: '12px', borderRadius: '10px', border: 'none', background: '#10b981', color: '#fff', fontWeight: '800', cursor: 'pointer' }}>
-                          {bookingLoading ? 'Authorizing...' : 'Pay & Issue E-Ticket'}
+                        <button
+                          type="submit"
+                          disabled={bookingLoading}
+                          style={{
+                            flex: 2,
+                            padding: '12px',
+                            borderRadius: '10px',
+                            border: 'none',
+                            background: bookingLoading ? '#059669' : 'linear-gradient(135deg, #059669, #10b981)',
+                            color: '#fff',
+                            fontWeight: '800',
+                            fontSize: '0.92rem',
+                            cursor: bookingLoading ? 'wait' : 'pointer',
+                            boxShadow: '0 4px 14px rgba(16, 185, 129, 0.35)',
+                          }}
+                        >
+                          {bookingLoading ? (paymentStatusText || 'Processing...') : `Pay ${formatPrice(calculateFinalTotal())} & Issue Ticket`}
                         </button>
+                      </div>
+
+                      <div style={{ textAlign: 'center', fontSize: '0.75rem', color: palette.textSecondary, marginTop: '2px' }}>
+                        🔒 <strong>256-bit SSL Encrypted</strong> • Secured by SkyPulse Pay
                       </div>
                     </div>
                   </div>
