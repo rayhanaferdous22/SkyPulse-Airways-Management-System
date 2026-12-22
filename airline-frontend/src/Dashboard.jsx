@@ -41,7 +41,25 @@ const BAGGAGE_OPTIONS = [
   { id: '40kg Heavy (+20kg)', label: '40kg Heavy (+20kg)', fee: 2800 },
 ];
 
-// Card Brand Detection Helper
+// [নতুন] মোবাইল ব্যাংকিং (MFS) ওয়ালেটগুলোর ব্র্যান্ডেড কালার থিম ও ট্যাগ
+const WALLET_THEMES = {
+  bKash: { label: 'bKash', gradient: 'linear-gradient(135deg, #be185d 0%, #e11d48 100%)', color: '#fce7f3', tag: 'Instant MFS' },
+  Nagad: { label: 'Nagad', gradient: 'linear-gradient(135deg, #c2410c 0%, #f97316 100%)', color: '#ffedd5', tag: 'Instant MFS' },
+  Rocket: { label: 'Rocket', gradient: 'linear-gradient(135deg, #6b21a8 0%, #9333ea 100%)', color: '#f3e8ff', tag: 'DBBL Mobile' },
+  Upay: { label: 'Upay', gradient: 'linear-gradient(135deg, #0369a1 0%, #0284c7 100%)', color: '#e0f2fe', tag: 'UCB Fintech' },
+};
+
+// [নতুন] ব্যাংক ট্রান্সফারের জন্য জনপ্রিয় ব্যাংকগুলোর তালিকা
+const BANK_LIST = [
+  'BRAC Bank PLC',
+  'The City Bank PLC',
+  'Dutch-Bangla Bank PLC',
+  'Eastern Bank PLC (EBL)',
+  'Islami Bank Bangladesh PLC',
+  'Sonali Bank PLC',
+];
+
+// [নতুন] কার্ডের প্রথম ডিজিট দেখে অটোমেটিক VISA / Mastercard / AMEX ডিটেক্ট করার ফাংশন
 function detectCardBrand(cardNumber) {
   const digits = (cardNumber || '').replace(/\D/g, '');
   if (/^4/.test(digits)) {
@@ -61,7 +79,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const [currency, setCurrency] = useState('BDT');
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  // Dynamic Airports State (18.11.2026)
+  // Dynamic Airports State
   const [dynamicAirports, setDynamicAirports] = useState(AIRPORTS);
 
   // Flight Search States
@@ -69,17 +87,19 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const [destination, setDestination] = useState('');
   const [date, setDate] = useState('');
   const [routeType, setRouteType] = useState('all');
-  const [scheduleFilter, setScheduleFilter] = useState('upcoming'); // 'upcoming' | 'history'
+  // [নতুন] ফ্লাইট শিডিউল ফিল্টার: 'upcoming' (Today + 15d) | 'history' (Last 30d)
+  const [scheduleFilter, setScheduleFilter] = useState('upcoming');
   const [flights, setFlights] = useState([]);
   const [loading, setLoading] = useState(false);
 
-  // Seat Selection & 2-Step Checkout Modal States (13.11.2026)
+  // Seat Selection & 2-Step Checkout Modal States
   const [selectedFlight, setSelectedFlight] = useState(null);
   const [checkoutStep, setCheckoutStep] = useState('seats');
   const [seats, setSeats] = useState([]);
   const [selectedSeatIds, setSelectedSeatIds] = useState([]);
   const [seatLoading, setSeatLoading] = useState(false);
   const [bookingLoading, setBookingLoading] = useState(false);
+  // [নতুন] পেমেন্টের সময় ধাপে ধাপে স্ট্যাটাস দেখানোর স্টেট
   const [paymentStatusText, setPaymentStatusText] = useState('');
   const [passengerName, setPassengerName] = useState(user?.name || '');
   const [passengerEmail, setPassengerEmail] = useState(user?.email || '');
@@ -106,7 +126,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const [bankName, setBankName] = useState('BRAC Bank PLC');
   const [bankAccount, setBankAccount] = useState('');
 
-  // My Bookings & Live Pop-up States (Holding + Admin Approval)
+  // My Bookings & Live Pop-up States
   const [myBookings, setMyBookings] = useState([]);
   const [bookingsLoading, setBookingsLoading] = useState(false);
   const [cancellingId, setCancellingId] = useState(null);
@@ -137,11 +157,9 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     })}`;
   };
 
-  // Dynamic Pricing Helper
   const getEconomyPrice = (flight) =>
     Number(flight?.pricing?.dynamic_price ?? flight?.price ?? 0);
 
-  // Fetch Dynamic Airports from Backend (18.11.2026)
   const fetchAirports = async () => {
     try {
       const res = await api.get('/airports');
@@ -168,7 +186,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     }
   };
 
-  // Search debounce + 8-second background sync for Flights & Airports
+  // Search debounce + 8-second auto-sync
   useEffect(() => {
     fetchAirports();
     const timer = setTimeout(() => {
@@ -186,7 +204,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     };
   }, [origin, destination, date]);
 
-  // Initial fetch + 8-second live status polling for Admin Refund Approval
+  // 8-second auto-polling for My Bookings (তাই ম্যানুয়াল Refresh বাটন লাগবে না)
   useEffect(() => {
     if (!user?.id) return;
     fetchUserBookings(true);
@@ -612,14 +630,22 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     setBookingLoading(true);
 
     try {
-      // Professional multi-step processing feedback
-      setPaymentStatusText('🔒 Connecting to secure gateway...');
+      // [নতুন] মেথড অনুযায়ী ধাপে ধাপে পেমেন্ট গেটওয়ে প্রসেসিং মেসেজ
+      const gatewayLabel =
+        paymentMethod === 'Mobile Banking'
+          ? mobileWallet
+          : paymentMethod === 'Bank Transfer'
+          ? bankName
+          : detectCardBrand(cardNumber).name;
+
+      setPaymentStatusText(`🔒 Connecting to ${gatewayLabel} gateway...`);
       await new Promise((resolve) => setTimeout(resolve, 450));
 
-      setPaymentStatusText('💳 Verifying card & amount...');
+      setPaymentStatusText(`✅ Verifying ${gatewayLabel} payment...`);
       await new Promise((resolve) => setTimeout(resolve, 500));
 
       setPaymentStatusText('🎫 Issuing E-Ticket...');
+
       const res = await api.post('/bookings', {
         user_id: user.id,
         flight_id: selectedFlight.id,
@@ -655,7 +681,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     }
   };
 
-  // Submit Cancellation Request -> Puts ticket into Holding State & shows Pop-up
   const confirmCancelRequest = async () => {
     if (!cancelConfirmBooking) return;
     const target = cancelConfirmBooking;
@@ -701,6 +726,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     destination.trim() !== '' &&
     origin.trim().toLowerCase() === destination.trim().toLowerCase();
 
+  // [নতুন] আজকের তারিখ ধরে Upcoming ও Past ফ্লাইট আলাদা করার লজিক
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
 
@@ -730,9 +756,9 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     .slice(0, 2);
 
   const holdingCount = myBookings.filter((b) => b.status === 'cancel_requested').length;
-  const cardBrand = detectCardBrand(cardNumber);
 
-  // Formatted display number for virtual card preview
+  // [নতুন] লাইভ ভার্চুয়াল কার্ড প্রিভিউ এর ব্র্যান্ড ও ফরম্যাটেড নম্বর
+  const cardBrand = detectCardBrand(cardNumber);
   const previewCardNumber = (() => {
     const digits = cardNumber.replace(/\D/g, '');
     const padded = (digits + '••••••••••••••••').slice(0, 16);
@@ -892,7 +918,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                   );
                 })}
 
-                {/* Upcoming vs Past Flights Filter Tabs */}
+                {/* [নতুন] Available (Today + 15d) এবং Past Flights (Last 30d) ট্যাব বাটন */}
                 <div style={{ display: 'flex', gap: '8px', marginLeft: '6px' }}>
                   <button
                     type="button"
@@ -1063,6 +1089,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                         <span style={{ fontSize: '0.78rem', padding: '2px 8px', borderRadius: '6px', backgroundColor: palette.subPanelBg, fontWeight: '700' }}>
                           {flight.flight_number}
                         </span>
+                        {/* [নতুন] পুরোনো ফ্লাইটে DEPARTED ব্যাজ */}
                         {isPast && (
                           <span style={{ fontSize: '0.72rem', padding: '2px 8px', borderRadius: '999px', backgroundColor: 'rgba(100, 116, 139, 0.25)', color: '#94a3b8', fontWeight: '800' }}>
                             DEPARTED
@@ -1078,7 +1105,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                     </div>
 
                     <div style={{ textAlign: 'right' }}>
-                      {/* Dynamic Pricing Badge */}
                       {!isPast && flight.pricing?.badge && (
                         <span
                           style={{
@@ -1118,6 +1144,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                       <div style={{ fontSize: '0.8rem', marginBottom: '10px', color: isPast ? '#94a3b8' : Number(flight.available_seats) <= 5 ? '#ef4444' : '#10b981', fontWeight: '700' }}>
                         {isPast ? 'Completed Flight' : `${flight.available_seats} Seats Left`}
                       </div>
+                      {/* [নতুন] পুরোনো ফ্লাইটে বুকিং বাটন ডিজেবল করে Departed (History) দেখানো */}
                       <button
                         type="button"
                         disabled={isPast || Number(flight.available_seats) <= 0}
@@ -1152,6 +1179,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
       {/* TAB 2: MY BOOKED TICKETS */}
       {activeTab === 'bookings' && (
         <div style={{ backgroundColor: palette.cardBg, border: palette.cardBorder, borderRadius: '16px', padding: '24px' }}>
+          {/* [আপডেট] Refresh Status বাটনটি সরিয়ে দেওয়া হয়েছে (ব্যাকগ্রাউন্ডে ৮ সেকেন্ড পরপর অটো আপডেট হয়) */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
             <h3 style={{ margin: 0, color: palette.headingAccent }}>🎫 My Booked Tickets & Refund Status</h3>
           </div>
@@ -1190,6 +1218,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                       gap: '20px',
                     }}
                   >
+                    {/* [ফিক্স] flex: 1 ও minWidth: 0 দেওয়ায় অনেকগুলো সিট থাকলেও ডান পাশের বাটন নিচে নামবে না */}
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '6px' }}>
                         <span style={{ fontWeight: '800', fontSize: '1rem', color: palette.headingAccent }}>
@@ -1225,6 +1254,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                       )}
                     </div>
 
+                    {/* [ফিক্স] flexShrink: 0 দেওয়ায় দাম ও বাটন সবসময় ডান দিকে স্থির থাকবে */}
                     <div style={{ flexShrink: 0, textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '8px' }}>
                       <div style={{ fontSize: '1.25rem', fontWeight: '900', color: isCancelled ? '#ef4444' : palette.priceAccent }}>
                         {formatPrice(booking.total_price)}
@@ -1696,10 +1726,10 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                   )}
                 </form>
               ) : (
-                /* STEP 2: PROFESSIONAL PAYMENT GATEWAY UI */
+                /* [নতুন] STEP 2: সব মেথডের (Card, Mobile Banking, Bank Transfer) জন্য প্রফেশনাল পেমেন্ট গেটওয়ে UI */
                 <form onSubmit={handleProcessPaymentAndBook}>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))', gap: '24px', alignItems: 'start' }}>
-                    {/* LEFT: VIRTUAL CARD PREVIEW & PAYMENT METHOD FORM */}
+                    {/* LEFT: PAYMENT METHOD SELECTOR & LIVE PREVIEW CARDS */}
                     <div style={{ backgroundColor: palette.subPanelBg, border: palette.subPanelBorder, borderRadius: '14px', padding: '18px' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                         <span style={{ fontSize: '0.82rem', fontWeight: '800', color: palette.headingAccent, textTransform: 'uppercase' }}>
@@ -1733,9 +1763,9 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                         ))}
                       </div>
 
+                      {/* 1. CARD: লাইভ ভার্চুয়াল কার্ড প্রিভিউ ও অটো ব্র্যান্ড ডিটেকশন */}
                       {paymentMethod === 'Card' && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                          {/* LIVE VIRTUAL CREDIT CARD PREVIEW */}
                           <div style={{
                             background: cardBrand.gradient,
                             color: '#ffffff',
@@ -1750,7 +1780,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                             transition: 'background 0.3s ease',
                           }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                              {/* Chip Icon */}
                               <div style={{
                                 width: '38px',
                                 height: '26px',
@@ -1796,7 +1825,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
 
                           <div>
                             <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>
-                              Card Number * <span style={{ color: '#94a3b8', fontWeight: '500' }}>(4242... for Visa, 5100... for MC)</span>
+                              Card Number * <span style={{ color: '#94a3b8', fontWeight: '500' }}>(4242... Visa, 5100... MC, 3400... AMEX)</span>
                             </label>
                             <input
                               placeholder="1234 5678 9012 3456"
@@ -1841,36 +1870,134 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                         </div>
                       )}
 
-                      {paymentMethod === 'Mobile Banking' && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      {/* 2. MOBILE BANKING: ব্র্যান্ডেড ওয়ালেট কার্ড (bKash, Nagad, Rocket, Upay) */}
+                      {paymentMethod === 'Mobile Banking' && (() => {
+                        const wallet = WALLET_THEMES[mobileWallet] || WALLET_THEMES.bKash;
+                        return (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            <div style={{
+                              background: wallet.gradient,
+                              color: '#ffffff',
+                              borderRadius: '14px',
+                              padding: '16px 18px',
+                              boxShadow: '0 10px 24px rgba(0,0,0,0.28)',
+                              transition: 'background 0.3s ease',
+                            }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                                <span style={{ fontSize: '1.15rem', fontWeight: '900', letterSpacing: '0.5px' }}>
+                                  {wallet.label}
+                                </span>
+                                <span style={{ fontSize: '0.7rem', fontWeight: '800', background: 'rgba(255,255,255,0.22)', padding: '3px 9px', borderRadius: '999px' }}>
+                                  {wallet.tag}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: '0.72rem', opacity: 0.85, textTransform: 'uppercase' }}>Wallet Account</div>
+                              <div style={{ fontSize: '1.15rem', fontWeight: '800', fontFamily: 'monospace', letterSpacing: '1.5px', marginBottom: '8px' }}>
+                                {mobileNumber.trim() || '01XXXXXXXXX'}
+                              </div>
+                              <div style={{ fontSize: '0.75rem', opacity: 0.9 }}>
+                                Merchant: <strong>SkyPulse Airlines Ltd.</strong> • Amount: <strong>{formatPrice(calculateFinalTotal())}</strong>
+                              </div>
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px' }}>
+                              {Object.keys(WALLET_THEMES).map((wKey) => {
+                                const active = mobileWallet === wKey;
+                                return (
+                                  <button
+                                    key={wKey}
+                                    type="button"
+                                    onClick={() => setMobileWallet(wKey)}
+                                    style={{
+                                      padding: '8px 4px',
+                                      borderRadius: '8px',
+                                      border: active ? '2px solid #fff' : '1px solid #64748b',
+                                      background: active ? WALLET_THEMES[wKey].gradient : 'transparent',
+                                      color: active ? '#fff' : palette.textPrimary,
+                                      fontWeight: '800',
+                                      fontSize: '0.78rem',
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    {wKey}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div>
+                              <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>
+                                Your {mobileWallet} Account Number *
+                              </label>
+                              <input
+                                placeholder="01XXXXXXXXX"
+                                value={mobileNumber}
+                                onChange={(e) => setMobileNumber(e.target.value.replace(/[^\d]/g, '').slice(0, 11))}
+                                style={{ ...inputStyle(theme), fontFamily: 'monospace', letterSpacing: '1px' }}
+                              />
+                            </div>
+
+                            <div>
+                              <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>
+                                {mobileWallet} PIN / Verification Code *
+                              </label>
+                              <input
+                                type="password"
+                                maxLength={5}
+                                placeholder="•••••"
+                                value={mobilePin}
+                                onChange={(e) => setMobilePin(e.target.value.replace(/\D/g, ''))}
+                                style={{ ...inputStyle(theme), fontFamily: 'monospace', letterSpacing: '3px' }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })()}
+
+                      {/* 3. BANK TRANSFER: ডিজিটাল ব্যাংক স্লিপ প্রিভিউ ও ব্যাংক সিলেক্টর */}
+                      {paymentMethod === 'Bank Transfer' && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                          <div style={{
+                            background: 'linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%)',
+                            color: '#ffffff',
+                            borderRadius: '14px',
+                            padding: '16px 18px',
+                            boxShadow: '0 10px 24px rgba(0,0,0,0.28)',
+                          }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                              <span style={{ fontSize: '0.92rem', fontWeight: '800', color: '#93c5fd' }}>
+                                🏦 Instant Bank Checkout
+                              </span>
+                              <span style={{ fontSize: '0.68rem', fontWeight: '700', background: 'rgba(16,185,129,0.25)', color: '#6ee7b7', padding: '2px 8px', borderRadius: '999px' }}>
+                                NPSB / BEFTN
+                              </span>
+                            </div>
+                            <div style={{ fontSize: '0.88rem', fontWeight: '800', marginBottom: '4px' }}>{bankName}</div>
+                            <div style={{ fontSize: '0.95rem', fontFamily: 'monospace', letterSpacing: '1px', opacity: 0.9 }}>
+                              A/C: {bankAccount.trim() || '•••• •••• ••••'}
+                            </div>
+                            <div style={{ fontSize: '0.74rem', opacity: 0.8, marginTop: '8px' }}>
+                              Payee: <strong>SkyPulse Airlines Ltd.</strong> • Amount: <strong>{formatPrice(calculateFinalTotal())}</strong>
+                            </div>
+                          </div>
+
                           <div>
-                            <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>Wallet Provider</label>
-                            <select value={mobileWallet} onChange={(e) => setMobileWallet(e.target.value)} style={inputStyle(theme)}>
-                              <option value="bKash">bKash</option>
-                              <option value="Nagad">Nagad</option>
-                              <option value="Rocket">Rocket</option>
+                            <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>Select Bank *</label>
+                            <select value={bankName} onChange={(e) => setBankName(e.target.value)} style={inputStyle(theme)}>
+                              {BANK_LIST.map((b) => (
+                                <option key={b} value={b}>{b}</option>
+                              ))}
                             </select>
                           </div>
-                          <div>
-                            <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>Mobile Account Number *</label>
-                            <input placeholder="01XXXXXXXXX" value={mobileNumber} onChange={(e) => setMobileNumber(e.target.value)} style={inputStyle(theme)} />
-                          </div>
-                          <div>
-                            <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>Wallet PIN *</label>
-                            <input type="password" maxLength={5} placeholder="•••••" value={mobilePin} onChange={(e) => setMobilePin(e.target.value)} style={inputStyle(theme)} />
-                          </div>
-                        </div>
-                      )}
 
-                      {paymentMethod === 'Bank Transfer' && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                           <div>
-                            <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>Bank Name *</label>
-                            <input value={bankName} onChange={(e) => setBankName(e.target.value)} style={inputStyle(theme)} />
-                          </div>
-                          <div>
-                            <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>Account Number *</label>
-                            <input placeholder="Bank Account Number" value={bankAccount} onChange={(e) => setBankAccount(e.target.value)} style={inputStyle(theme)} />
+                            <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: '700', marginBottom: '4px' }}>Account / Routing Number *</label>
+                            <input
+                              placeholder="Enter your bank account number"
+                              value={bankAccount}
+                              onChange={(e) => setBankAccount(e.target.value)}
+                              style={{ ...inputStyle(theme), fontFamily: 'monospace' }}
+                            />
                           </div>
                         </div>
                       )}
