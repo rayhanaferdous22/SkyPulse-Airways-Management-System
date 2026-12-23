@@ -148,15 +148,28 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     return Array.from(locSet);
   }, [airports, flights]);
 
+  // Upcoming vs Past flight filter anchor
+  const todayStart = useMemo(() => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }, []);
+
   // Dashboard Alert Notifications Data
   const pendingRefunds = useMemo(
     () => bookings.filter((b) => b.status === 'cancel_requested'),
     [bookings]
   );
 
+  // শুধু আজকের বা আগামী (Upcoming) ফ্লাইটগুলোর মধ্যেই Low-Seat Alert দেখাবে
   const lowSeatFlights = useMemo(
-    () => flights.filter((f) => Number(f.available_seats ?? 24) <= 5),
-    [flights]
+    () =>
+      flights.filter((f) => {
+        const depDate = new Date((f.departure_time || '').replace(' ', 'T'));
+        const isUpcoming = isNaN(depDate.getTime()) || depDate >= todayStart;
+        return isUpcoming && Number(f.available_seats ?? 24) <= 5;
+      }),
+    [flights, todayStart]
   );
 
   // Sidebar Menu Definition
@@ -197,13 +210,6 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     () => filteredReportBookings.reduce((sum, b) => sum + Number(b.total_price || 0), 0),
     [filteredReportBookings]
   );
-
-  // Upcoming vs Past flight filter anchor
-  const todayStart = useMemo(() => {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    return d;
-  }, []);
 
   const filteredFlights = useMemo(() => {
     const q = flightSearch.toLowerCase();
@@ -1014,7 +1020,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                       >
                         <div>
                           <div style={{ fontWeight: '800', fontSize: '0.88rem', color: isLight ? '#b91c1c' : '#fca5a5' }}>
-                            ⚠️ Low-Seat Alert: {lowSeatFlights.length} Flight{lowSeatFlights.length > 1 ? 's' : ''} (&le;5 Seats)
+                            ⚠️ Low-Seat Alert: {lowSeatFlights.length} Upcoming Flight{lowSeatFlights.length > 1 ? 's' : ''} (&le;5 Seats)
                           </div>
                           <div style={{ fontSize: '0.8rem', opacity: 0.85, marginTop: '3px' }}>
                             {lowSeatFlights.map((f) => `${f.flight_number} (${f.available_seats} left)`).join(', ')}
@@ -1389,7 +1395,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
             {/* SEGMENT 3: FLIGHT MANAGEMENT */}
             {activeSegment === 'flights' && (
               <div>
-                {/* Low-Seat Alert Banner with clickable flight chips */}
+                {/* Low-Seat Alert Banner (only for Upcoming flights) */}
                 {lowSeatFlights.length > 0 && (
                   <div
                     style={{
@@ -1407,7 +1413,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                   >
                     <div>
                       <div style={{ fontWeight: '800', fontSize: '0.88rem', color: isLight ? '#b91c1c' : '#fca5a5' }}>
-                        ⚠️ Low-Seat Alert ({lowSeatFlights.length} Flight{lowSeatFlights.length > 1 ? 's' : ''} with &le;5 Seats Left)
+                        ⚠️ Low-Seat Alert ({lowSeatFlights.length} Upcoming Flight{lowSeatFlights.length > 1 ? 's' : ''} with &le;5 Seats Left)
                       </div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '6px' }}>
                         {lowSeatFlights.map((lf) => (
@@ -1415,7 +1421,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                             key={lf.id}
                             type="button"
                             onClick={() => {
-                              setFlightScheduleFilter('all');
+                              setFlightScheduleFilter('upcoming');
                               setFlightSearch(lf.flight_number);
                             }}
                             style={{
@@ -1543,8 +1549,8 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                                 <span style={{ opacity: 0.6 }}> / </span>
                                 <span style={{ fontWeight: '600', color: '#a855f7' }}>৳{fst.toLocaleString()}</span>
                               </td>
-                              <td style={{ padding: '12px 8px', fontWeight: '700', color: seatsLeft <= 5 ? '#ef4444' : 'inherit' }}>
-                                {seatsLeft} / 24 {seatsLeft <= 5 ? '⚠️' : ''}
+                              <td style={{ padding: '12px 8px', fontWeight: '700', color: !isPast && seatsLeft <= 5 ? '#ef4444' : 'inherit' }}>
+                                {seatsLeft} / 24 {!isPast && seatsLeft <= 5 ? '⚠️' : ''}
                               </td>
                               <td style={{ padding: '12px 8px', textAlign: 'right' }}>
                                 <div style={{ display: 'inline-flex', gap: '6px' }}>
@@ -1746,7 +1752,6 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                             </span>
                           </td>
                           <td style={{ padding: '12px 8px', textAlign: 'right' }}>
-                            {/* Professional inline pill Details button */}
                             <button
                               type="button"
                               onClick={() => setSelectedBookingDetails(b)}
