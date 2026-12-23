@@ -32,6 +32,8 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
 
   // Flight Modal, Delete Confirmation Modal & Search States
   const [flightSearch, setFlightSearch] = useState('');
+  // [নতুন] ফ্লাইট শিডিউল ফিল্টার: 'upcoming' | 'history' | 'all'
+  const [flightScheduleFilter, setFlightScheduleFilter] = useState('upcoming');
   const [flightModalOpen, setFlightModalOpen] = useState(false);
   const [editingFlightId, setEditingFlightId] = useState(null);
   const [deleteConfirmFlight, setDeleteConfirmFlight] = useState(null);
@@ -48,6 +50,14 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     first_class_price: '',
     available_seats: 24,
   });
+
+  // [নতুন] Read-Only Cabin Seat Map Preview Modal States
+  const [seatMapFlight, setSeatMapFlight] = useState(null);
+  const [seatMapData, setSeatMapData] = useState([]);
+  const [seatMapLoading, setSeatMapLoading] = useState(false);
+
+  // [নতুন] Booking Details & E-Ticket Print Modal State
+  const [selectedBookingDetails, setSelectedBookingDetails] = useState(null);
 
   // Airport Form
   const [airportForm, setAirportForm] = useState({ name: '', code: '', city: '', country: '' });
@@ -79,7 +89,6 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
         ? bookingsRes.data
         : bookingsRes.data?.bookings || [];
 
-      // Check for newly arrived cancellation requests to show Live Pop-up Notification
       const newRequest = latestBookings.find(
         (b) => b.status === 'cancel_requested' && !seenPendingIdsRef.current.has(b.id)
       );
@@ -109,10 +118,10 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
   useEffect(() => {
     fetchAllData(true);
 
-    // Real-time background polling every 8 seconds for new User Cancellation Requests
+    // [অপটিমাইজড] ৮ সেকেন্ডের পরিবর্তে ৩০ সেকেন্ড পরপর ব্যাকগ্রাউন্ড পোলিং যাতে সার্ভার ও ব্রাউজার ফাস্ট থাকে
     const pollInterval = setInterval(() => {
       fetchAllData(false);
-    }, 8000);
+    }, 30000);
 
     return () => clearInterval(pollInterval);
   }, []);
@@ -155,10 +164,10 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
   const menuItems = [
     { id: 'overview', icon: '📊', label: 'Executive Overview', desc: 'High-level KPIs, system alerts & daily sales trend' },
     { id: 'revenue', icon: '💰', label: 'Revenue & Reports', desc: 'Date-range financial filters, refund approvals & exports' },
-    { id: 'flights', icon: '✈️', label: 'Flight Management', desc: 'Schedule, class pricing, conflict checks & fleet exports' },
+    { id: 'flights', icon: '✈️', label: 'Flight Management', desc: 'Schedule, class pricing, seat map preview & fleet exports' },
     { id: 'crew', icon: '🧑‍✈️', label: 'Flight Crew Operations', desc: 'Assign Captains & Cabin Crew with schedule overlap checks' },
     { id: 'network', icon: '🌍', label: 'Airports & Routes', desc: 'Register new airports and monitor active flight corridors' },
-    { id: 'bookings', icon: '🎫', label: 'Booking Operations', desc: 'Track passenger reservations, PNRs & export manifests' },
+    { id: 'bookings', icon: '🎫', label: 'Booking Operations', desc: 'Track PNRs, passenger details, payment methods & manifests' },
     { id: 'users', icon: '👥', label: 'User & Role Control', desc: 'Manage passenger accounts and admin permissions' },
   ];
 
@@ -190,17 +199,31 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     [filteredReportBookings]
   );
 
-  // Filtered Lists
+  // [নতুন] আজকের তারিখ ধরে Upcoming বনাম Past ফ্লাইট আলাদা করা
+  const todayStart = useMemo(() => {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }, []);
+
   const filteredFlights = useMemo(() => {
     const q = flightSearch.toLowerCase();
-    return flights.filter(
-      (f) =>
+    return flights.filter((f) => {
+      const matchesSearch =
         f.flight_number?.toLowerCase().includes(q) ||
         f.airline?.toLowerCase().includes(q) ||
         f.origin?.toLowerCase().includes(q) ||
-        f.destination?.toLowerCase().includes(q)
-    );
-  }, [flights, flightSearch]);
+        f.destination?.toLowerCase().includes(q);
+      if (!matchesSearch) return false;
+
+      const depDate = new Date((f.departure_time || '').replace(' ', 'T'));
+      const isPast = !isNaN(depDate.getTime()) && depDate < todayStart;
+
+      if (flightScheduleFilter === 'upcoming' && isPast) return false;
+      if (flightScheduleFilter === 'history' && !isPast) return false;
+      return true;
+    });
+  }, [flights, flightSearch, flightScheduleFilter, todayStart]);
 
   const filteredBookings = useMemo(() => {
     return bookings.filter((b) => {
@@ -211,6 +234,8 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
         !q ||
         b.booking_reference?.toLowerCase().includes(q) ||
         b.user?.name?.toLowerCase().includes(q) ||
+        b.passenger_name?.toLowerCase().includes(q) ||
+        b.payment_method?.toLowerCase().includes(q) ||
         b.flight?.flight_number?.toLowerCase().includes(q);
       return matchesStatus && matchesFlight && matchesQuery;
     });
@@ -223,9 +248,91 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     );
   }, [users, userSearch]);
 
- 
+  // [নতুন] অ্যাডমিন থেকে ফ্লাইটের Read-Only Seat Map দেখার ফাংশন
+  const openSeatMapPreview = async (flight) => {
+    setSeatMapFlight(flight);
+    setSeatMapData([]);
+    setSeatMapLoading(true);
+    try {
+      const res = await api.get(`/flights/${flight.id}/seats`);
+      if (res.data?.status && Array.isArray(res.data.seats)) {
+        setSeatMapData(res.data.seats);
+      } else {
+        showToast('error', 'Could not load seat map for this flight.');
+      }
+    } catch (err) {
+      showToast('error', err.response?.data?.message || 'Unable to fetch seat map.');
+    } finally {
+      setSeatMapLoading(false);
+    }
+  };
+
+  // [নতুন] অ্যাডমিন থেকে যাত্রীর E-Ticket ও Payment Receipt প্রিন্ট করার ফাংশন
+  const handlePrintAdminReceipt = (booking) => {
+    const printWindow = window.open('', '_blank', 'width=820,height=900');
+    if (!printWindow) {
+      showToast('error', 'Please allow pop-ups in your browser to print the E-Ticket.');
+      return;
+    }
+
+    const isCancelled = booking.status === 'cancelled';
+    const isHolding = booking.status === 'cancel_requested';
+    const issuedDate = booking.created_at ? new Date(booking.created_at).toLocaleString() : new Date().toLocaleString();
+
+    printWindow.document.open();
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <title>Admin Copy - E-Ticket ${booking.booking_reference}</title>
+        <style>
+          body { font-family: 'Segoe UI', Arial, sans-serif; background: #e2e8f0; color: #0f172a; padding: 24px; }
+          .card { max-width: 720px; margin: 0 auto; background: #fff; border-radius: 12px; overflow: hidden; border: 1px solid #94a3b8; }
+          .hdr { background: #0f172a; color: #fff; padding: 20px 28px; display: flex; justify-content: space-between; align-items: center; }
+          .status { padding: 8px 28px; font-weight: 700; font-size: 13px; background: ${isCancelled ? '#fee2e2' : isHolding ? '#fef3c7' : '#dcfce7'}; color: ${isCancelled ? '#991b1b' : isHolding ? '#92400e' : '#166534'}; }
+          .sec { padding: 18px 28px; border-bottom: 1px dashed #cbd5e1; }
+          .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; font-size: 14px; }
+          .lbl { font-size: 11px; color: #475569; text-transform: uppercase; }
+          .val { font-weight: 700; margin-top: 2px; }
+          @media print { .noprint { display: none; } body { background: #fff; padding: 0; } }
+        </style>
+      </head>
+      <body>
+        <div class="noprint" style="text-align:center; margin-bottom:14px;">
+          <button onclick="window.print()" style="padding:10px 22px; background:#0284c7; color:#fff; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">🖨️ Print / Save PDF</button>
+        </div>
+        <div class="card">
+          <div class="hdr">
+            <div><strong style="font-size:20px; color:#5eead4;">✈️ SKYPULSE AIRLINES</strong><div style="font-size:12px; color:#cbd5e1;">Official E-Ticket & Payment Slip (Admin Copy)</div></div>
+            <div style="text-align:right;"><div style="font-size:11px; color:#94a3b8;">PNR</div><div style="font-size:19px; font-weight:800;">${booking.booking_reference}</div></div>
+          </div>
+          <div class="status">STATUS: ${booking.status.toUpperCase()} | ISSUED: ${issuedDate}</div>
+          <div class="sec">
+            <div class="grid">
+              <div><div class="lbl">Passenger Name</div><div class="val">${booking.passenger_name || booking.user?.name || 'N/A'}</div></div>
+              <div><div class="lbl">Flight & Route</div><div class="val">${booking.flight?.flight_number || 'N/A'} (${booking.flight?.origin || ''} → ${booking.flight?.destination || ''})</div></div>
+              <div><div class="lbl">Passport / NID</div><div class="val">${booking.passport_nid || 'N/A'}</div></div>
+              <div><div class="lbl">Phone & Emergency</div><div class="val">${booking.passenger_phone || 'N/A'} ${booking.emergency_contact ? `/ ${booking.emergency_contact}` : ''}</div></div>
+              <div><div class="lbl">Assigned Seat(s)</div><div class="val">${booking.seat_numbers || 'N/A'}</div></div>
+              <div><div class="lbl">Baggage Allowance</div><div class="val">${booking.baggage_allowance || '20kg Standard'}</div></div>
+            </div>
+          </div>
+          <div class="sec" style="border-bottom:none;">
+            <div class="grid">
+              <div><div class="lbl">Payment Method</div><div class="val">${booking.payment_method || 'Card'}</div></div>
+              <div><div class="lbl">Transaction ID</div><div class="val" style="font-family:monospace;">${booking.transaction_id || 'TXN-VERIFIED'}</div></div>
+              <div><div class="lbl">Promo Discount</div><div class="val">${booking.promo_code ? `${booking.promo_code} (-৳${Number(booking.discount_amount || 0).toLocaleString()})` : 'None'}</div></div>
+              <div><div class="lbl">Total Amount</div><div class="val" style="color:#059669; font-size:18px;">৳${Number(booking.total_price || 0).toLocaleString()}</div></div>
+            </div>
+          </div>
+        </div>
+      </body>
+      </html>
+    `);
+    printWindow.document.close();
+  };
+
   // STRUCTURED SPREADSHEET EXPORT HELPERS (EXCEL .XLS & CSV)
- 
   const downloadFile = (content, filename, mimeType) => {
     const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
@@ -284,25 +391,27 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     `;
   };
 
-  // 1. SALES REPORT EXPORT
+  // [আপডেট] SALES REPORT EXPORT-এ Payment Method ও Promo Code যোগ করা হয়েছে
   const handleExportSalesReport = (format = 'excel') => {
     const dateStamp = new Date().toISOString().slice(0, 10);
-    const headers = ['PNR Reference', 'Passenger Name', 'Flight No', 'Route', 'Seats', 'Status', 'Booking Date', 'Amount (BDT)'];
+    const headers = ['PNR Reference', 'Passenger Name', 'Flight No', 'Route', 'Seats', 'Payment Method', 'Promo / Discount', 'Status', 'Booking Date', 'Amount (BDT)'];
 
     const rows = filteredReportBookings.map((b) => [
       b.booking_reference || 'N/A',
-      b.user?.name || 'Passenger',
+      b.passenger_name || b.user?.name || 'Passenger',
       b.flight?.flight_number || 'N/A',
       `${b.flight?.origin || 'DAC'} -> ${b.flight?.destination || 'DXB'}`,
       b.seat_numbers || '-',
+      b.payment_method || 'Card',
+      b.promo_code ? `${b.promo_code} (-${Number(b.discount_amount || 0)})` : 'None',
       (b.status || 'confirmed').toUpperCase(),
       b.created_at ? new Date(b.created_at).toLocaleDateString() : 'N/A',
       Number(b.total_price || 0).toFixed(2),
     ]);
 
     const summaryRows = [
-      ['', '', '', '', '', '', 'FILTERED REPORT TOTAL (BDT)', `BDT ${filteredReportTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}`],
-      ['', '', '', '', '', '', 'OVERALL CONFIRMED REVENUE (BDT)', `BDT ${netConfirmedRevenue.toLocaleString('en-US', { minimumFractionDigits: 2 })}`],
+      ['', '', '', '', '', '', '', '', 'FILTERED REPORT TOTAL (BDT)', `BDT ${filteredReportTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}`],
+      ['', '', '', '', '', '', '', '', 'OVERALL CONFIRMED REVENUE (BDT)', `BDT ${netConfirmedRevenue.toLocaleString('en-US', { minimumFractionDigits: 2 })}`],
     ];
 
     if (format === 'excel') {
@@ -321,14 +430,14 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
         headers.join(','),
         ...rows.map((r) => r.map((v) => `"${v}"`).join(',')),
         '',
-        `"","","","","","","FILTERED REPORT TOTAL (BDT)","${filteredReportTotal.toFixed(2)}"`,
+        `"","","","","","","","","FILTERED REPORT TOTAL (BDT)","${filteredReportTotal.toFixed(2)}"`,
       ];
       downloadFile(csvLines.join('\n'), `SkyPulse_Sales_Report_${dateStamp}.csv`, 'text/csv;charset=utf-8;');
       showToast('success', 'CSV Sales Report downloaded.');
     }
   };
 
-  // 2. FLIGHT LIST EXPORT
+  // FLIGHT LIST EXPORT
   const handleExportFlightList = (format = 'excel') => {
     const dateStamp = new Date().toISOString().slice(0, 10);
     const headers = ['Flight No', 'Airline', 'Origin', 'Destination', 'Departure Time', 'Available Seats', 'Economy (BDT)', 'Business (BDT)', 'First Class (BDT)'];
@@ -378,29 +487,30 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     }
   };
 
-  // 3. PASSENGER MANIFEST EXPORT
+  // PASSENGER MANIFEST EXPORT
   const handleExportPassengerManifest = (format = 'excel') => {
     const dateStamp = new Date().toISOString().slice(0, 10);
     const manifestRowsData = filteredBookings.filter((b) => b.status === 'confirmed');
     const selectedFlightObj = flights.find((f) => String(f.id) === String(manifestFlightFilter));
     const flightLabel = selectedFlightObj ? `${selectedFlightObj.flight_number}` : 'ALL_FLIGHTS';
 
-    const headers = ['SL', 'PNR Code', 'Passenger Full Name', 'Passenger Email', 'Flight No', 'Assigned Seat(s)', 'Ticket Status', 'Paid Fare (BDT)'];
+    const headers = ['SL', 'PNR Code', 'Passenger Full Name', 'Passport / NID', 'Phone', 'Flight No', 'Assigned Seat(s)', 'Payment Method', 'Paid Fare (BDT)'];
 
     const rows = manifestRowsData.map((b, idx) => [
       idx + 1,
       b.booking_reference || 'N/A',
-      b.user?.name || 'Passenger',
-      b.user?.email || 'N/A',
+      b.passenger_name || b.user?.name || 'Passenger',
+      b.passport_nid || 'N/A',
+      b.passenger_phone || 'N/A',
       b.flight?.flight_number || 'N/A',
       b.seat_numbers || 'Unassigned',
-      'BOARDING CONFIRMED',
+      b.payment_method || 'Card',
       Number(b.total_price || 0).toFixed(2),
     ]);
 
     const manifestTotal = manifestRowsData.reduce((sum, b) => sum + Number(b.total_price || 0), 0);
     const summaryRows = [
-      ['', '', '', '', '', 'CONFIRMED PASSENGERS', `${manifestRowsData.length} Pax`, `BDT ${manifestTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}`],
+      ['', '', '', '', '', '', 'CONFIRMED PASSENGERS', `${manifestRowsData.length} Pax`, `BDT ${manifestTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}`],
     ];
 
     if (format === 'excel') {
@@ -419,16 +529,14 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
         headers.join(','),
         ...rows.map((r) => r.map((v) => `"${v}"`).join(',')),
         '',
-        `"","","","","","TOTAL PASSENGERS: ${manifestRowsData.length}","MANIFEST VALUE (BDT)","${manifestTotal.toFixed(2)}"`,
+        `"","","","","","","TOTAL PASSENGERS: ${manifestRowsData.length}","MANIFEST VALUE (BDT)","${manifestTotal.toFixed(2)}"`,
       ];
       downloadFile(csvLines.join('\n'), `SkyPulse_Passenger_Manifest_${flightLabel}_${dateStamp}.csv`, 'text/csv;charset=utf-8;');
       showToast('success', `Passenger Manifest (${flightLabel}) exported to CSV.`);
     }
   };
 
-  // =========================================================================
   // REFUND APPROVAL & REJECTION WORKFLOW
-  // =========================================================================
   const handleApproveRefund = async (booking) => {
     try {
       const res = await api.post(`/admin/bookings/${booking.id}/approve-refund`);
@@ -449,9 +557,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     }
   };
 
-  // =========================================================================
-  // FLIGHT CRUD + IN-APP DELETE CONFIRMATION (NO BROWSER POP-UP BLOCKING)
-  // =========================================================================
+  // FLIGHT CRUD
   const openAddFlightModal = () => {
     setToast({ type: '', text: '' });
     setEditingFlightId(null);
@@ -550,7 +656,6 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     }
   };
 
-  // Executes Delete via In-App Modal so DELETE request is guaranteed to fire
   const executeDeleteFlight = async () => {
     if (!deleteConfirmFlight) return;
     const target = deleteConfirmFlight;
@@ -765,6 +870,9 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
           <div style={{ fontWeight: '700', color: isLight ? '#0284c7' : '#97feed' }}>● System Online</div>
           <div style={{ opacity: 0.75, marginTop: '3px' }}>
             {flights.length} Flights • {bookings.length} Bookings
+          </div>
+          <div style={{ opacity: 0.6, marginTop: '2px', fontSize: '0.7rem' }}>
+            Auto-sync: every 30s
           </div>
         </div>
       </aside>
@@ -1024,6 +1132,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                             <th style={{ padding: '10px 6px' }}>PNR</th>
                             <th style={{ padding: '10px 6px' }}>Passenger</th>
                             <th style={{ padding: '10px 6px' }}>Flight & Seats</th>
+                            <th style={{ padding: '10px 6px' }}>Payment</th>
                             <th style={{ padding: '10px 6px' }}>Amount</th>
                             <th style={{ padding: '10px 6px' }}>Status</th>
                             <th style={{ padding: '10px 6px', textAlign: 'right' }}>Admin Decision</th>
@@ -1035,10 +1144,11 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                             .map((b) => (
                               <tr key={b.id} style={{ borderBottom: '1px solid rgba(148,163,184,0.12)' }}>
                                 <td style={{ padding: '10px 6px', fontWeight: '700' }}>{b.booking_reference}</td>
-                                <td style={{ padding: '10px 6px' }}>{b.user?.name || 'Passenger'}</td>
+                                <td style={{ padding: '10px 6px' }}>{b.passenger_name || b.user?.name || 'Passenger'}</td>
                                 <td style={{ padding: '10px 6px' }}>
                                   {b.flight?.flight_number || 'N/A'} ({b.seat_numbers})
                                 </td>
+                                <td style={{ padding: '10px 6px', fontSize: '0.8rem' }}>{b.payment_method || 'Card'}</td>
                                 <td style={{ padding: '10px 6px', fontWeight: '700', color: '#f43f5e' }}>
                                   ৳{Number(b.total_price || 0).toLocaleString()}
                                 </td>
@@ -1104,6 +1214,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                   )}
                 </div>
 
+                {/* [আপডেট] Financial Transaction Ledger-এ Payment Method ও Promo Discount কলাম */}
                 <div style={cardStyle}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
                     <div>
@@ -1168,8 +1279,10 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                           <th style={{ padding: '10px 6px' }}>PNR</th>
                           <th style={{ padding: '10px 6px' }}>Passenger</th>
                           <th style={{ padding: '10px 6px' }}>Flight</th>
+                          <th style={{ padding: '10px 6px' }}>Payment Method</th>
+                          <th style={{ padding: '10px 6px' }}>Promo</th>
                           <th style={{ padding: '10px 6px' }}>Date</th>
-                          <th style={{ padding: '10px 6px' }}>Payment Status</th>
+                          <th style={{ padding: '10px 6px' }}>Status</th>
                           <th style={{ padding: '10px 6px', textAlign: 'right' }}>Amount</th>
                         </tr>
                       </thead>
@@ -1177,8 +1290,12 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                         {filteredReportBookings.map((b) => (
                           <tr key={b.id} style={{ borderBottom: '1px solid rgba(148,163,184,0.12)' }}>
                             <td style={{ padding: '10px 6px', fontWeight: '700' }}>{b.booking_reference}</td>
-                            <td style={{ padding: '10px 6px' }}>{b.user?.name || 'Passenger'}</td>
+                            <td style={{ padding: '10px 6px' }}>{b.passenger_name || b.user?.name || 'Passenger'}</td>
                             <td style={{ padding: '10px 6px' }}>{b.flight?.flight_number || 'N/A'}</td>
+                            <td style={{ padding: '10px 6px', fontSize: '0.8rem' }}>{b.payment_method || 'Card'}</td>
+                            <td style={{ padding: '10px 6px', fontSize: '0.78rem', color: b.promo_code ? '#10b981' : 'inherit' }}>
+                              {b.promo_code ? `${b.promo_code} (-৳${Number(b.discount_amount || 0)})` : '—'}
+                            </td>
                             <td style={{ padding: '10px 6px' }}>{b.created_at ? new Date(b.created_at).toLocaleDateString() : 'N/A'}</td>
                             <td style={{ padding: '10px 6px' }}>
                               <span
@@ -1273,17 +1390,44 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
             {/* SEGMENT 3: FLIGHT MANAGEMENT */}
             {activeSegment === 'flights' && (
               <div style={cardStyle}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', gap: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', marginBottom: '16px', gap: '12px' }}>
                   <input
                     type="text"
                     placeholder="🔍 Search by flight number, airline, origin, or destination..."
                     value={flightSearch}
                     onChange={(e) => setFlightSearch(e.target.value)}
-                    style={{ ...inputStyle, maxWidth: '400px' }}
+                    style={{ ...inputStyle, maxWidth: '380px' }}
                   />
-                  <span style={{ fontSize: '0.85rem', opacity: 0.75 }}>
-                    Showing {filteredFlights.length} scheduled flights
-                  </span>
+
+                  {/* [নতুন] Upcoming / Past History / All Flights ফিল্টার ট্যাব */}
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    {[
+                      { id: 'upcoming', label: '🟢 Upcoming' },
+                      { id: 'history', label: '📜 Past History' },
+                      { id: 'all', label: 'All Flights' },
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setFlightScheduleFilter(tab.id)}
+                        style={{
+                          padding: '7px 14px',
+                          borderRadius: '8px',
+                          border: '1px solid rgba(14,165,233,0.4)',
+                          background: flightScheduleFilter === tab.id ? '#0284c7' : 'transparent',
+                          color: flightScheduleFilter === tab.id ? '#fff' : 'inherit',
+                          cursor: 'pointer',
+                          fontSize: '0.8rem',
+                          fontWeight: '700',
+                        }}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                    <span style={{ fontSize: '0.82rem', opacity: 0.75, marginLeft: '6px' }}>
+                      ({filteredFlights.length})
+                    </span>
+                  </div>
                 </div>
 
                 <div style={{ overflowX: 'auto' }}>
@@ -1305,10 +1449,17 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                         const bus = Number(f.business_price || Math.round(eco * 1.6));
                         const fst = Number(f.first_class_price || Math.round(eco * 2.4));
                         const seatsLeft = f.available_seats ?? 24;
+                        const depDate = new Date((f.departure_time || '').replace(' ', 'T'));
+                        const isPast = !isNaN(depDate.getTime()) && depDate < todayStart;
                         return (
-                          <tr key={f.id} style={{ borderBottom: '1px solid rgba(148,163,184,0.12)' }}>
+                          <tr key={f.id} style={{ borderBottom: '1px solid rgba(148,163,184,0.12)', opacity: isPast ? 0.8 : 1 }}>
                             <td style={{ padding: '12px 8px', fontWeight: '700', color: isLight ? '#0284c7' : '#97feed' }}>
                               {f.flight_number}
+                              {isPast && (
+                                <span style={{ display: 'inline-block', marginLeft: '6px', padding: '1px 6px', borderRadius: '999px', fontSize: '0.68rem', background: 'rgba(100,116,139,0.25)', color: '#94a3b8' }}>
+                                  DEPARTED
+                                </span>
+                              )}
                             </td>
                             <td style={{ padding: '12px 8px' }}>{f.airline || 'SkyPulse Airways'}</td>
                             <td style={{ padding: '12px 8px' }}>
@@ -1327,22 +1478,32 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                             <td style={{ padding: '12px 8px', fontWeight: '700', color: seatsLeft <= 5 ? '#ef4444' : 'inherit' }}>
                               {seatsLeft} / 24 {seatsLeft <= 5 ? '⚠️' : ''}
                             </td>
-                            <td style={{ padding: '12px 8px', textAlign: 'right', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-                              <button
-                                type="button"
-                                onClick={() => openEditFlightModal(f)}
-                                style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid rgba(14,165,233,0.4)', background: 'transparent', color: '#0ea5e9', cursor: 'pointer', fontSize: '0.8rem', fontWeight: '600' }}
-                              >
-                                ✏️ Edit
-                              </button>
-                              <button
-                                type="button"
-                                disabled={deletingFlightId === f.id}
-                                onClick={() => setDeleteConfirmFlight(f)}
-                                style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid rgba(244,63,94,0.4)', background: 'transparent', color: '#f43f5e', cursor: 'pointer', fontSize: '0.8rem', fontWeight: '600' }}
-                              >
-                                {deletingFlightId === f.id ? 'Deleting...' : '🗑️ Delete'}
-                              </button>
+                            <td style={{ padding: '12px 8px', textAlign: 'right' }}>
+                              <div style={{ display: 'inline-flex', gap: '6px' }}>
+                                {/* [নতুন] সিট ম্যাপ প্রিভিউ বাটন */}
+                                <button
+                                  type="button"
+                                  onClick={() => openSeatMapPreview(f)}
+                                  style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid rgba(16,185,129,0.45)', background: 'transparent', color: '#10b981', cursor: 'pointer', fontSize: '0.78rem', fontWeight: '600' }}
+                                >
+                                  💺 Seats
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditFlightModal(f)}
+                                  style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid rgba(14,165,233,0.4)', background: 'transparent', color: '#0ea5e9', cursor: 'pointer', fontSize: '0.78rem', fontWeight: '600' }}
+                                >
+                                  ✏️ Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingFlightId === f.id}
+                                  onClick={() => setDeleteConfirmFlight(f)}
+                                  style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid rgba(244,63,94,0.4)', background: 'transparent', color: '#f43f5e', cursor: 'pointer', fontSize: '0.78rem', fontWeight: '600' }}
+                                >
+                                  {deletingFlightId === f.id ? '...' : '🗑️ Delete'}
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -1353,7 +1514,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
               </div>
             )}
 
-            {/* SEGMENT: FLIGHT CREW OPERATIONS (20.11.2026) */}
+            {/* SEGMENT: FLIGHT CREW OPERATIONS */}
             {activeSegment === 'crew' && (
               <FlightCrewPanel flights={flights} theme={theme} />
             )}
@@ -1420,7 +1581,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', flex: 1 }}>
                     <input
                       type="text"
-                      placeholder="🔍 Search PNR, passenger name, or flight..."
+                      placeholder="🔍 Search PNR, passenger, payment method..."
                       value={bookingSearch}
                       onChange={(e) => setBookingSearch(e.target.value)}
                       style={{ ...inputStyle, maxWidth: '280px' }}
@@ -1440,7 +1601,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                     </select>
                   </div>
 
-                  <div style={{ display: 'flex', gap: '8px' }}>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                     {['all', 'confirmed', 'cancel_requested', 'cancelled'].map((st) => (
                       <button
                         key={st}
@@ -1472,17 +1633,27 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                         <th style={{ padding: '12px 8px' }}>Passenger</th>
                         <th style={{ padding: '12px 8px' }}>Flight</th>
                         <th style={{ padding: '12px 8px' }}>Seats</th>
+                        <th style={{ padding: '12px 8px' }}>Payment Method</th>
                         <th style={{ padding: '12px 8px' }}>Amount</th>
                         <th style={{ padding: '12px 8px' }}>Status</th>
+                        <th style={{ padding: '12px 8px', textAlign: 'right' }}>Details</th>
                       </tr>
                     </thead>
                     <tbody>
                       {filteredBookings.map((b) => (
                         <tr key={b.id} style={{ borderBottom: '1px solid rgba(148,163,184,0.12)' }}>
                           <td style={{ padding: '12px 8px', fontWeight: '700' }}>{b.booking_reference}</td>
-                          <td style={{ padding: '12px 8px' }}>{b.user?.name || 'Passenger'}</td>
+                          <td style={{ padding: '12px 8px' }}>{b.passenger_name || b.user?.name || 'Passenger'}</td>
                           <td style={{ padding: '12px 8px' }}>{b.flight?.flight_number || 'N/A'}</td>
                           <td style={{ padding: '12px 8px' }}>{b.seat_numbers}</td>
+                          <td style={{ padding: '12px 8px', fontSize: '0.8rem' }}>
+                            {b.payment_method || 'Card'}
+                            {b.promo_code && (
+                              <span style={{ display: 'block', fontSize: '0.72rem', color: '#10b981', fontWeight: '700' }}>
+                                🏷️ {b.promo_code}
+                              </span>
+                            )}
+                          </td>
                           <td style={{ padding: '12px 8px', fontWeight: '700' }}>৳{Number(b.total_price).toLocaleString()}</td>
                           <td style={{ padding: '12px 8px' }}>
                             <span style={{
@@ -1505,6 +1676,16 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                             }}>
                               {b.status === 'cancel_requested' ? 'PENDING REFUND' : b.status.toUpperCase()}
                             </span>
+                          </td>
+                          <td style={{ padding: '12px 8px', textAlign: 'right' }}>
+                            {/* [নতুন] বুকিং ডিটেইলস ভিউ ও E-Ticket প্রিন্ট মোডাল বাটন */}
+                            <button
+                              type="button"
+                              onClick={() => setSelectedBookingDetails(b)}
+                              style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid rgba(14,165,233,0.45)', background: 'transparent', color: '#0ea5e9', cursor: 'pointer', fontSize: '0.78rem', fontWeight: '700' }}
+                            >
+                              👁 View
+                            </button>
                           </td>
                         </tr>
                       ))}
@@ -1575,6 +1756,137 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
           </>
         )}
       </section>
+
+      {/* [নতুন] MODAL: BOOKING DETAILS & ADMIN E-TICKET PRINT */}
+      {selectedBookingDetails &&
+        createPortal(
+          <div
+            onClick={() => setSelectedBookingDetails(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(4, 12, 24, 0.78)',
+              backdropFilter: 'blur(6px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+              zIndex: 100003,
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                ...cardStyle,
+                width: '100%',
+                maxWidth: '520px',
+                background: isLight ? '#ffffff' : '#0b192c',
+                border: '1.5px solid #0ea5e9',
+                color: isLight ? '#0f172a' : '#f8fafc',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(148,163,184,0.25)', paddingBottom: '10px', marginBottom: '14px' }}>
+                <h3 style={{ margin: 0 }}>🎫 Booking Details — {selectedBookingDetails.booking_reference}</h3>
+                <button type="button" onClick={() => setSelectedBookingDetails(null)} style={{ background: 'transparent', border: 'none', color: 'inherit', fontSize: '1.1rem', cursor: 'pointer' }}>✕</button>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', fontSize: '0.86rem', marginBottom: '16px' }}>
+                <div><div style={{ opacity: 0.65, fontSize: '0.72rem' }}>PASSENGER NAME</div><strong>{selectedBookingDetails.passenger_name || selectedBookingDetails.user?.name || 'N/A'}</strong></div>
+                <div><div style={{ opacity: 0.65, fontSize: '0.72rem' }}>EMAIL</div><strong>{selectedBookingDetails.passenger_email || selectedBookingDetails.user?.email || 'N/A'}</strong></div>
+                <div><div style={{ opacity: 0.65, fontSize: '0.72rem' }}>PASSPORT / NID</div><strong>{selectedBookingDetails.passport_nid || 'N/A'}</strong></div>
+                <div><div style={{ opacity: 0.65, fontSize: '0.72rem' }}>CONTACT PHONE</div><strong>{selectedBookingDetails.passenger_phone || 'N/A'}</strong></div>
+                <div><div style={{ opacity: 0.65, fontSize: '0.72rem' }}>EMERGENCY CONTACT</div><strong>{selectedBookingDetails.emergency_contact || 'N/A'}</strong></div>
+                <div><div style={{ opacity: 0.65, fontSize: '0.72rem' }}>BAGGAGE ALLOWANCE</div><strong>{selectedBookingDetails.baggage_allowance || '20kg Standard'}</strong></div>
+                <div><div style={{ opacity: 0.65, fontSize: '0.72rem' }}>FLIGHT & SEATS</div><strong>{selectedBookingDetails.flight?.flight_number || 'N/A'} • {selectedBookingDetails.seat_numbers}</strong></div>
+                <div><div style={{ opacity: 0.65, fontSize: '0.72rem' }}>PAYMENT METHOD</div><strong>{selectedBookingDetails.payment_method || 'Card'}</strong></div>
+                <div><div style={{ opacity: 0.65, fontSize: '0.72rem' }}>TRANSACTION ID</div><strong style={{ fontFamily: 'monospace' }}>{selectedBookingDetails.transaction_id || 'TXN-VERIFIED'}</strong></div>
+                <div><div style={{ opacity: 0.65, fontSize: '0.72rem' }}>PROMO / DISCOUNT</div><strong style={{ color: '#10b981' }}>{selectedBookingDetails.promo_code ? `${selectedBookingDetails.promo_code} (-৳${Number(selectedBookingDetails.discount_amount || 0)})` : 'None'}</strong></div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px dashed rgba(148,163,184,0.3)', paddingTop: '12px' }}>
+                <div>
+                  <span style={{ fontSize: '0.76rem', opacity: 0.7 }}>Total Paid: </span>
+                  <strong style={{ fontSize: '1.2rem', color: '#10b981' }}>৳{Number(selectedBookingDetails.total_price || 0).toLocaleString()}</strong>
+                </div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button type="button" onClick={() => setSelectedBookingDetails(null)} style={{ padding: '8px 14px', borderRadius: '8px', border: '1px solid #64748b', background: 'transparent', color: 'inherit', fontWeight: '700', cursor: 'pointer' }}>Close</button>
+                  <button type="button" onClick={() => handlePrintAdminReceipt(selectedBookingDetails)} style={primaryBtnStyle}>🖨️ Print E-Ticket</button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* [নতুন] MODAL: READ-ONLY CABIN SEAT MAP PREVIEW */}
+      {seatMapFlight &&
+        createPortal(
+          <div
+            onClick={() => setSeatMapFlight(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(4, 12, 24, 0.78)',
+              backdropFilter: 'blur(6px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+              zIndex: 100003,
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                ...cardStyle,
+                width: '100%',
+                maxWidth: '460px',
+                background: isLight ? '#ffffff' : '#0b192c',
+                border: '1.5px solid #10b981',
+                color: isLight ? '#0f172a' : '#f8fafc',
+                textAlign: 'center',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                <h3 style={{ margin: 0 }}>💺 Live Cabin Seat Map — {seatMapFlight.flight_number}</h3>
+                <button type="button" onClick={() => setSeatMapFlight(null)} style={{ background: 'transparent', border: 'none', color: 'inherit', fontSize: '1.1rem', cursor: 'pointer' }}>✕</button>
+              </div>
+              <p style={{ fontSize: '0.82rem', opacity: 0.75, marginTop: 0 }}>
+                {seatMapFlight.origin} → {seatMapFlight.destination} ({seatMapFlight.available_seats ?? 0} Available)
+              </p>
+
+              <div style={{ display: 'flex', justifyContent: 'center', gap: '14px', fontSize: '0.76rem', marginBottom: '14px' }}>
+                <span><span style={{ display: 'inline-block', width: '10px', height: '10px', background: '#059669', borderRadius: '2px', marginRight: '4px' }} />Available</span>
+                <span><span style={{ display: 'inline-block', width: '10px', height: '10px', background: '#f59e0b', borderRadius: '2px', marginRight: '4px' }} />Locked</span>
+                <span><span style={{ display: 'inline-block', width: '10px', height: '10px', background: '#dc2626', borderRadius: '2px', marginRight: '4px' }} />Booked</span>
+              </div>
+
+              {seatMapLoading ? (
+                <div style={{ padding: '30px' }}>Loading seat layout...</div>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '8px', padding: '12px', borderRadius: '12px', background: isLight ? '#f1f5f9' : 'rgba(15,23,42,0.7)' }}>
+                  {seatMapData.map((s) => (
+                    <div
+                      key={s.id}
+                      title={`${s.seat_number} (${s.class}) — ${s.status}`}
+                      style={{
+                        padding: '10px 4px',
+                        borderRadius: '6px',
+                        fontSize: '0.78rem',
+                        fontWeight: '800',
+                        color: '#fff',
+                        background: s.status === 'booked' ? '#dc2626' : s.status === 'locked' ? '#f59e0b' : '#059669',
+                      }}
+                    >
+                      {s.seat_number}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* IN-APP CONFIRMATION MODAL FOR FLIGHT DELETION */}
       {deleteConfirmFlight &&
