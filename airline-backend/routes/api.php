@@ -9,6 +9,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\FlightController;
 use App\Http\Controllers\BookingController;
 use App\Http\Controllers\AdminController;
+use App\Http\Controllers\PromoCodeController;
 use App\Models\User;
 
 // Auth & Profile Routes
@@ -107,6 +108,9 @@ Route::post('/bookings', [BookingController::class, 'confirmBooking']);
 Route::get('/users/{id}/bookings', [BookingController::class, 'userBookings']);
 Route::post('/bookings/{id}/cancel', [BookingController::class, 'cancelBooking']);
 
+// User Promo Code Validation Route
+Route::post('/promos/validate', [PromoCodeController::class, 'validatePromo']);
+
 // Admin Control Center Routes
 Route::get('/admin/analytics', [AdminController::class, 'analytics']);
 Route::get('/admin/flights', [AdminController::class, 'getFlights']);
@@ -114,7 +118,7 @@ Route::post('/admin/flights', [AdminController::class, 'storeFlight']);
 Route::put('/admin/flights/{id}', [AdminController::class, 'updateFlight']);
 Route::delete('/admin/flights/{id}', [AdminController::class, 'deleteFlight']);
 
-// Admin Register New Airport
+// Admin Airport Management (Create, Update, Delete)
 Route::post('/admin/airports', function (Request $request) {
     $validated = $request->validate([
         'name'    => 'required|string|max:255',
@@ -138,6 +142,53 @@ Route::post('/admin/airports', function (Request $request) {
         'airport' => DB::table('airports')->find($id)
     ]);
 });
+
+Route::put('/admin/airports/{id}', function (Request $request, $id) {
+    $airport = DB::table('airports')->where('id', $id)->first();
+    if (!$airport) {
+        return response()->json(['status' => false, 'message' => 'Airport not found.'], 404);
+    }
+
+    $validated = $request->validate([
+        'name'    => 'required|string|max:255',
+        'code'    => 'required|string|max:10|unique:airports,code,' . $id,
+        'city'    => 'required|string|max:120',
+        'country' => 'required|string|max:120',
+    ]);
+
+    DB::table('airports')->where('id', $id)->update([
+        'name'       => $validated['name'],
+        'code'       => strtoupper($validated['code']),
+        'city'       => $validated['city'],
+        'country'    => $validated['country'],
+        'updated_at' => now(),
+    ]);
+
+    return response()->json([
+        'status'  => true,
+        'message' => 'Airport updated successfully.',
+        'airport' => DB::table('airports')->find($id),
+    ]);
+});
+
+Route::delete('/admin/airports/{id}', function ($id) {
+    $deleted = DB::table('airports')->where('id', $id)->delete();
+    if (!$deleted) {
+        return response()->json(['status' => false, 'message' => 'Airport not found.'], 404);
+    }
+
+    return response()->json([
+        'status'  => true,
+        'message' => 'Airport deleted successfully.',
+    ]);
+});
+
+// Admin Promo Code Management Routes
+Route::get('/admin/promos', [PromoCodeController::class, 'index']);
+Route::post('/admin/promos', [PromoCodeController::class, 'store']);
+Route::put('/admin/promos/{id}', [PromoCodeController::class, 'update']);
+Route::patch('/admin/promos/{id}', [PromoCodeController::class, 'update']);
+Route::delete('/admin/promos/{id}', [PromoCodeController::class, 'destroy']);
 
 Route::get('/admin/bookings', [AdminController::class, 'getBookings']);
 Route::post('/admin/bookings/{id}/approve-refund', [AdminController::class, 'approveRefund']);
