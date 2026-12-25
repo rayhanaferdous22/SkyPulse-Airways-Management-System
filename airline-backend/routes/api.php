@@ -90,7 +90,7 @@ Route::delete('/users/{id}/avatar', function ($id) {
     ]);
 });
 
-// Public / Passenger Flight & Seat Routes (Now connected to BookingController)
+// Public / Passenger Flight & Seat Routes
 Route::get('/flights/search', [FlightController::class, 'search']);
 Route::get('/flights/{id}/seats', [BookingController::class, 'getSeats']);
 Route::post('/seats/{id}/lock', [BookingController::class, 'toggleLock']);
@@ -198,7 +198,7 @@ Route::get('/admin/users', [AdminController::class, 'getUsers']);
 Route::post('/admin/users/{id}/toggle-role', [AdminController::class, 'toggleUserRole']);
 Route::patch('/admin/users/{id}/role', [AdminController::class, 'toggleUserRole']);
 
-// Flight Crew Operations Routes (Enhanced with Readiness & Duty Status)
+// Flight Crew Operations Routes
 Route::get('/admin/crews', function () {
     $crews = DB::table('flight_crews')->orderBy('role')->orderBy('name')->get();
     $assignments = DB::table('flight_crew_assignments')
