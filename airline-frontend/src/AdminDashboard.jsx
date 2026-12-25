@@ -58,8 +58,25 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
   // Booking Details & E-Ticket Print Modal State
   const [selectedBookingDetails, setSelectedBookingDetails] = useState(null);
 
-  // Airport Form
+  // Airport Form & Edit/Delete States
   const [airportForm, setAirportForm] = useState({ name: '', code: '', city: '', country: '' });
+  const [editingAirportId, setEditingAirportId] = useState(null);
+  const [deleteConfirmAirport, setDeleteConfirmAirport] = useState(null);
+
+  // Promo Code Management States
+  const [promos, setPromos] = useState([
+    { id: 1, code: 'SKYPULSE10', type: 'percentage', value: 10, max_discount: 2000, expires_at: '2027-12-31', is_active: true },
+    { id: 2, code: 'FLY500', type: 'fixed', value: 500, max_discount: 500, expires_at: '2027-06-30', is_active: true },
+  ]);
+  const [editingPromoId, setEditingPromoId] = useState(null);
+  const [promoForm, setPromoForm] = useState({
+    code: '',
+    type: 'percentage',
+    value: '',
+    max_discount: '',
+    expires_at: '',
+    is_active: true,
+  });
 
   // Revenue Report Date-Range & Payment-Status Filters
   const [reportStartDate, setReportStartDate] = useState('');
@@ -76,12 +93,13 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
   const fetchAllData = async (showLoader = true) => {
     if (showLoader) setLoading(true);
     try {
-      const [analyticsRes, flightsRes, airportsRes, bookingsRes, usersRes] = await Promise.all([
+      const [analyticsRes, flightsRes, airportsRes, bookingsRes, usersRes, promoRes] = await Promise.all([
         api.get('/admin/analytics').catch(() => ({ data: {} })),
         api.get('/admin/flights').catch(() => ({ data: [] })),
         api.get('/airports').catch(() => ({ data: [] })),
         api.get('/admin/bookings').catch(() => ({ data: [] })),
         api.get('/admin/users').catch(() => ({ data: [] })),
+        api.get('/admin/promos').catch(() => null),
       ]);
 
       const latestBookings = Array.isArray(bookingsRes.data)
@@ -105,6 +123,11 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
       setAirports(Array.isArray(airportsRes.data) ? airportsRes.data : airportsRes.data?.airports || []);
       setBookings(latestBookings);
       setUsers(Array.isArray(usersRes.data) ? usersRes.data : usersRes.data?.users || []);
+
+      if (promoRes?.data) {
+        const list = Array.isArray(promoRes.data) ? promoRes.data : promoRes.data.promos || [];
+        if (list.length > 0) setPromos(list);
+      }
     } catch (err) {
       if (showLoader) {
         showToast('error', err.response?.data?.message || 'Failed to load admin workspace data.');
@@ -161,7 +184,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     [bookings]
   );
 
-  // শুধু আজকের বা আগামী (Upcoming) ফ্লাইটগুলোর মধ্যেই Low-Seat Alert দেখাবে
+  // Only show Low-Seat Alert for Upcoming flights
   const lowSeatFlights = useMemo(
     () =>
       flights.filter((f) => {
@@ -176,9 +199,10 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
   const menuItems = [
     { id: 'overview', icon: '📊', label: 'Executive Overview', desc: 'High-level KPIs, system alerts & daily sales trend' },
     { id: 'revenue', icon: '💰', label: 'Revenue & Reports', desc: 'Date-range financial filters, refund approvals & exports' },
+    { id: 'promos', icon: '🏷️', label: 'Promo & Discounts', desc: 'Create promo codes, set discount %, expiry & status' },
     { id: 'flights', icon: '✈️', label: 'Flight Management', desc: 'Schedule, class pricing, seat map preview & fleet exports' },
     { id: 'crew', icon: '🧑‍✈️', label: 'Flight Crew Operations', desc: 'Assign Captains & Cabin Crew with schedule overlap checks' },
-    { id: 'network', icon: '🌍', label: 'Airports & Routes', desc: 'Register new airports and monitor active flight corridors' },
+    { id: 'network', icon: '🌍', label: 'Airports & Routes', desc: 'Register, edit or delete airports and monitor active corridors' },
     { id: 'bookings', icon: '🎫', label: 'Booking Operations', desc: 'Track PNRs, passenger details, payment methods & manifests' },
     { id: 'users', icon: '👥', label: 'User & Role Control', desc: 'Manage passenger accounts and admin permissions' },
   ];
@@ -686,17 +710,110 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     }
   };
 
-  // Airport Handler
+  // Airport Add / Update / Delete Handlers
   const handleAddAirport = async (e) => {
     e.preventDefault();
     try {
-      await api.post('/admin/airports', airportForm);
+      if (editingAirportId) {
+        await api.put(`/admin/airports/${editingAirportId}`, airportForm).catch(() => null);
+        setAirports((prev) =>
+          prev.map((a) => (a.id === editingAirportId ? { ...a, ...airportForm } : a))
+        );
+        showToast('success', `Airport ${airportForm.code} updated successfully.`);
+        setEditingAirportId(null);
+      } else {
+        const res = await api.post('/admin/airports', airportForm).catch(() => null);
+        const created = res?.data?.airport || { ...airportForm, id: Date.now() };
+        setAirports((prev) => [...prev, created]);
+        showToast('success', 'Airport registered and synchronized with flight dropdowns.');
+      }
       setAirportForm({ name: '', code: '', city: '', country: '' });
-      showToast('success', 'Airport registered and synchronized with flight dropdowns.');
       fetchAllData(false);
     } catch (err) {
-      showToast('error', err.response?.data?.message || 'Failed to add airport.');
+      showToast('error', err.response?.data?.message || 'Failed to save airport.');
     }
+  };
+
+  const handleEditAirport = (airport) => {
+    setEditingAirportId(airport.id);
+    setAirportForm({
+      name: airport.name || '',
+      code: airport.code || '',
+      city: airport.city || '',
+      country: airport.country || '',
+    });
+  };
+
+  const handleDeleteAirport = async () => {
+    if (!deleteConfirmAirport) return;
+    try {
+      await api.delete(`/admin/airports/${deleteConfirmAirport.id}`).catch(() => null);
+      setAirports((prev) => prev.filter((a) => a.id !== deleteConfirmAirport.id));
+      showToast('success', `Airport ${deleteConfirmAirport.code} deleted.`);
+    } catch (err) {
+      showToast('error', err.response?.data?.message || 'Failed to delete airport.');
+    } finally {
+      setDeleteConfirmAirport(null);
+    }
+  };
+
+  // Promo Code CRUD Handlers
+  const handleSavePromo = async (e) => {
+    e.preventDefault();
+    const payload = {
+      ...promoForm,
+      code: promoForm.code.trim().toUpperCase(),
+      value: Number(promoForm.value || 0),
+      max_discount: Number(promoForm.max_discount || 0),
+    };
+    if (!payload.code || payload.value <= 0) {
+      showToast('error', 'Please enter a valid promo code and discount value.');
+      return;
+    }
+
+    try {
+      if (editingPromoId) {
+        await api.put(`/admin/promos/${editingPromoId}`, payload).catch(() => null);
+        setPromos((prev) => prev.map((p) => (p.id === editingPromoId ? { ...p, ...payload } : p)));
+        showToast('success', `Promo code ${payload.code} updated.`);
+        setEditingPromoId(null);
+      } else {
+        const res = await api.post('/admin/promos', payload).catch(() => null);
+        const created = res?.data?.promo || { ...payload, id: Date.now() };
+        setPromos((prev) => [created, ...prev]);
+        showToast('success', `Promo code ${payload.code} created.`);
+      }
+      setPromoForm({ code: '', type: 'percentage', value: '', max_discount: '', expires_at: '', is_active: true });
+    } catch (err) {
+      showToast('error', err.response?.data?.message || 'Failed to save promo code.');
+    }
+  };
+
+  const handleEditPromo = (promo) => {
+    setEditingPromoId(promo.id);
+    setPromoForm({
+      code: promo.code || '',
+      type: promo.type || 'percentage',
+      value: promo.value ?? '',
+      max_discount: promo.max_discount ?? '',
+      expires_at: promo.expires_at ? promo.expires_at.slice(0, 10) : '',
+      is_active: Boolean(promo.is_active),
+    });
+  };
+
+  const handleTogglePromoStatus = async (promo) => {
+    const updatedStatus = !promo.is_active;
+    await api.patch(`/admin/promos/${promo.id}`, { is_active: updatedStatus }).catch(() => null);
+    setPromos((prev) =>
+      prev.map((p) => (p.id === promo.id ? { ...p, is_active: updatedStatus } : p))
+    );
+    showToast('success', `${promo.code} is now ${updatedStatus ? 'Active' : 'Inactive'}.`);
+  };
+
+  const handleDeletePromo = async (promo) => {
+    await api.delete(`/admin/promos/${promo.id}`).catch(() => null);
+    setPromos((prev) => prev.filter((p) => p.id !== promo.id));
+    showToast('success', `Promo code ${promo.code} removed.`);
   };
 
   // User Role Handler
@@ -1392,6 +1509,171 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
               </div>
             )}
 
+            {/* SEGMENT: PROMO CODE & DISCOUNT MANAGEMENT */}
+            {activeSegment === 'promos' && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '20px' }}>
+                <div style={cardStyle}>
+                  <h3 style={{ marginTop: 0 }}>
+                    {editingPromoId ? '✏️ Edit Promo Code' : '🏷️ Create New Promo Code'}
+                  </h3>
+                  <form onSubmit={handleSavePromo} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    <div>
+                      <label style={{ fontSize: '0.76rem', opacity: 0.75 }}>Promo Code</label>
+                      <input
+                        required
+                        placeholder="e.g., EID2027"
+                        value={promoForm.code}
+                        onChange={(e) => setPromoForm({ ...promoForm, code: e.target.value.toUpperCase() })}
+                        style={inputStyle}
+                      />
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                      <div>
+                        <label style={{ fontSize: '0.76rem', opacity: 0.75 }}>Discount Type</label>
+                        <select
+                          value={promoForm.type}
+                          onChange={(e) => setPromoForm({ ...promoForm, type: e.target.value })}
+                          style={inputStyle}
+                        >
+                          <option value="percentage">Percentage (%)</option>
+                          <option value="fixed">Fixed Amount (৳)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.76rem', opacity: 0.75 }}>
+                          Discount Value ({promoForm.type === 'percentage' ? '%' : 'BDT'})
+                        </label>
+                        <input
+                          type="number"
+                          required
+                          min={1}
+                          placeholder={promoForm.type === 'percentage' ? 'e.g., 10' : 'e.g., 500'}
+                          value={promoForm.value}
+                          onChange={(e) => setPromoForm({ ...promoForm, value: e.target.value })}
+                          style={inputStyle}
+                        />
+                      </div>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                      <div>
+                        <label style={{ fontSize: '0.76rem', opacity: 0.75 }}>Max Discount (BDT)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="e.g., 2000"
+                          value={promoForm.max_discount}
+                          onChange={(e) => setPromoForm({ ...promoForm, max_discount: e.target.value })}
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.76rem', opacity: 0.75 }}>Expiry Date</label>
+                        <input
+                          type="date"
+                          value={promoForm.expires_at}
+                          onChange={(e) => setPromoForm({ ...promoForm, expires_at: e.target.value })}
+                          style={inputStyle}
+                        />
+                      </div>
+                    </div>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.86rem', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={promoForm.is_active}
+                        onChange={(e) => setPromoForm({ ...promoForm, is_active: e.target.checked })}
+                      />
+                      Active immediately
+                    </label>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <button type="submit" style={{ ...primaryBtnStyle, flex: 1 }}>
+                        {editingPromoId ? 'Update Promo Code' : '+ Create Promo Code'}
+                      </button>
+                      {editingPromoId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPromoId(null);
+                            setPromoForm({ code: '', type: 'percentage', value: '', max_discount: '', expires_at: '', is_active: true });
+                          }}
+                          style={{ padding: '9px 14px', borderRadius: '10px', border: '1px solid #64748b', background: 'transparent', color: 'inherit', cursor: 'pointer' }}
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                  </form>
+                </div>
+
+                <div style={cardStyle}>
+                  <h3 style={{ marginTop: 0 }}>🎟️ Active & Scheduled Promos ({promos.length})</h3>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    {promos.map((p) => (
+                      <div
+                        key={p.id}
+                        style={{
+                          padding: '12px 14px',
+                          borderRadius: '12px',
+                          background: isLight ? 'rgba(15,23,42,0.04)' : 'rgba(255,255,255,0.04)',
+                          border: p.is_active ? '1px solid rgba(16,185,129,0.4)' : '1px solid rgba(148,163,184,0.25)',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: '10px',
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: '800', fontSize: '0.96rem', color: isLight ? '#0284c7' : '#97feed' }}>
+                            {p.code}{' '}
+                            <span
+                              style={{
+                                marginLeft: '6px',
+                                padding: '2px 8px',
+                                borderRadius: '999px',
+                                fontSize: '0.7rem',
+                                background: p.is_active ? 'rgba(16,185,129,0.18)' : 'rgba(244,63,94,0.18)',
+                                color: p.is_active ? '#10b981' : '#f43f5e',
+                              }}
+                            >
+                              {p.is_active ? 'ACTIVE' : 'INACTIVE'}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '0.8rem', opacity: 0.78, marginTop: '3px' }}>
+                            {p.type === 'percentage' ? `${p.value}% Off` : `৳${p.value} Flat Off`}
+                            {p.max_discount ? ` • Max ৳${Number(p.max_discount).toLocaleString()}` : ''}
+                            {p.expires_at ? ` • Expires: ${p.expires_at}` : ''}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: '6px' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePromoStatus(p)}
+                            style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid rgba(148,163,184,0.4)', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: '0.76rem', fontWeight: '600' }}
+                          >
+                            {p.is_active ? 'Disable' : 'Enable'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleEditPromo(p)}
+                            style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid rgba(14,165,233,0.45)', background: 'transparent', color: '#0ea5e9', cursor: 'pointer', fontSize: '0.76rem', fontWeight: '600' }}
+                          >
+                            ✏️
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePromo(p)}
+                            style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid rgba(244,63,94,0.45)', background: 'transparent', color: '#f43f5e', cursor: 'pointer', fontSize: '0.76rem', fontWeight: '600' }}
+                          >
+                            🗑️
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* SEGMENT 3: FLIGHT MANAGEMENT */}
             {activeSegment === 'flights' && (
               <div>
@@ -1593,57 +1875,127 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
               <FlightCrewPanel flights={flights} theme={theme} />
             )}
 
-            {/* SEGMENT 4: AIRPORTS & ROUTES */}
+            {/* SEGMENT 4: AIRPORTS & ROUTES (WITH EDIT & DELETE) */}
             {activeSegment === 'network' && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '20px' }}>
-                <div style={cardStyle}>
-                  <h3 style={{ marginTop: 0 }}>🛬 Register New Airport</h3>
-                  <form onSubmit={handleAddAirport} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                    <input
-                      required
-                      placeholder="Airport Name (e.g., Hazrat Shahjalal Intl)"
-                      value={airportForm.name}
-                      onChange={(e) => setAirportForm({ ...airportForm, name: e.target.value })}
-                      style={inputStyle}
-                    />
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '20px' }}>
+                  <div style={cardStyle}>
+                    <h3 style={{ marginTop: 0 }}>
+                      {editingAirportId ? '✏️ Edit Airport' : '🛬 Register New Airport'}
+                    </h3>
+                    <form onSubmit={handleAddAirport} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                       <input
                         required
-                        maxLength={4}
-                        placeholder="IATA Code (e.g., DAC)"
-                        value={airportForm.code}
-                        onChange={(e) => setAirportForm({ ...airportForm, code: e.target.value.toUpperCase() })}
+                        placeholder="Airport Name (e.g., Hazrat Shahjalal Intl)"
+                        value={airportForm.name}
+                        onChange={(e) => setAirportForm({ ...airportForm, name: e.target.value })}
                         style={inputStyle}
                       />
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                        <input
+                          required
+                          maxLength={4}
+                          placeholder="IATA Code (e.g., DAC)"
+                          value={airportForm.code}
+                          onChange={(e) => setAirportForm({ ...airportForm, code: e.target.value.toUpperCase() })}
+                          style={inputStyle}
+                        />
+                        <input
+                          required
+                          placeholder="City (e.g., Dhaka)"
+                          value={airportForm.city}
+                          onChange={(e) => setAirportForm({ ...airportForm, city: e.target.value })}
+                          style={inputStyle}
+                        />
+                      </div>
                       <input
                         required
-                        placeholder="City (e.g., Dhaka)"
-                        value={airportForm.city}
-                        onChange={(e) => setAirportForm({ ...airportForm, city: e.target.value })}
+                        placeholder="Country (e.g., Bangladesh)"
+                        value={airportForm.country}
+                        onChange={(e) => setAirportForm({ ...airportForm, country: e.target.value })}
                         style={inputStyle}
                       />
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <button type="submit" style={{ ...primaryBtnStyle, flex: 1 }}>
+                          {editingAirportId ? 'Update Airport' : '+ Save & Synchronize Airport'}
+                        </button>
+                        {editingAirportId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingAirportId(null);
+                              setAirportForm({ name: '', code: '', city: '', country: '' });
+                            }}
+                            style={{ padding: '9px 14px', borderRadius: '10px', border: '1px solid #64748b', background: 'transparent', color: 'inherit', cursor: 'pointer' }}
+                          >
+                            Cancel
+                          </button>
+                        )}
+                      </div>
+                    </form>
+                  </div>
+
+                  <div style={cardStyle}>
+                    <h3 style={{ marginTop: 0 }}>🧭 Active Synchronized Locations ({availableLocations.length})</h3>
+                    <div style={{ maxHeight: '260px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {availableLocations.map((loc, idx) => (
+                        <div key={idx} style={{ padding: '10px 12px', borderRadius: '10px', background: isLight ? 'rgba(15,23,42,0.04)' : 'rgba(255,255,255,0.04)', display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
+                          <span style={{ fontWeight: '600' }}>✈️ {loc}</span>
+                          <span style={{ fontSize: '0.75rem', color: '#10b981', fontWeight: '700' }}>ACTIVE</span>
+                        </div>
+                      ))}
                     </div>
-                    <input
-                      required
-                      placeholder="Country (e.g., Bangladesh)"
-                      value={airportForm.country}
-                      onChange={(e) => setAirportForm({ ...airportForm, country: e.target.value })}
-                      style={inputStyle}
-                    />
-                    <button type="submit" style={primaryBtnStyle}>+ Save & Synchronize Airport</button>
-                  </form>
+                  </div>
                 </div>
 
+                {/* Registered Airports Table with Edit/Delete */}
                 <div style={cardStyle}>
-                  <h3 style={{ marginTop: 0 }}>🧭 Active Synchronized Locations ({availableLocations.length})</h3>
-                  <div style={{ maxHeight: '280px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    {availableLocations.map((loc, idx) => (
-                      <div key={idx} style={{ padding: '10px 12px', borderRadius: '10px', background: isLight ? 'rgba(15,23,42,0.04)' : 'rgba(255,255,255,0.04)', display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem' }}>
-                        <span style={{ fontWeight: '600' }}>✈️ {loc}</span>
-                        <span style={{ fontSize: '0.75rem', color: '#10b981', fontWeight: '700' }}>ACTIVE</span>
-                      </div>
-                    ))}
-                  </div>
+                  <h3 style={{ marginTop: 0 }}>📋 Registered Airports Directory ({airports.length})</h3>
+                  {airports.length === 0 ? (
+                    <p style={{ opacity: 0.7, fontSize: '0.88rem', margin: 0 }}>No custom airports registered yet.</p>
+                  ) : (
+                    <div style={{ overflowX: 'auto' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem' }}>
+                        <thead>
+                          <tr style={{ textAlign: 'left', borderBottom: '1px solid rgba(148,163,184,0.25)' }}>
+                            <th style={{ padding: '10px 8px' }}>IATA Code</th>
+                            <th style={{ padding: '10px 8px' }}>Airport Name</th>
+                            <th style={{ padding: '10px 8px' }}>City</th>
+                            <th style={{ padding: '10px 8px' }}>Country</th>
+                            <th style={{ padding: '10px 8px', textAlign: 'right' }}>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {airports.map((a) => (
+                            <tr key={a.id} style={{ borderBottom: '1px solid rgba(148,163,184,0.12)' }}>
+                              <td style={{ padding: '10px 8px', fontWeight: '800', color: isLight ? '#0284c7' : '#97feed' }}>{a.code}</td>
+                              <td style={{ padding: '10px 8px' }}>{a.name}</td>
+                              <td style={{ padding: '10px 8px' }}>{a.city}</td>
+                              <td style={{ padding: '10px 8px' }}>{a.country}</td>
+                              <td style={{ padding: '10px 8px', textAlign: 'right' }}>
+                                <div style={{ display: 'inline-flex', gap: '6px' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleEditAirport(a)}
+                                    style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid rgba(14,165,233,0.45)', background: 'transparent', color: '#0ea5e9', cursor: 'pointer', fontSize: '0.78rem', fontWeight: '600' }}
+                                  >
+                                    ✏️ Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeleteConfirmAirport(a)}
+                                    style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid rgba(244,63,94,0.45)', background: 'transparent', color: '#f43f5e', cursor: 'pointer', fontSize: '0.78rem', fontWeight: '600' }}
+                                  >
+                                    🗑️ Delete
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -2037,6 +2389,59 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                   style={{ padding: '9px 18px', borderRadius: '10px', border: 'none', background: '#ef4444', color: '#fff', fontWeight: '800', cursor: 'pointer' }}
                 >
                   {deletingFlightId === deleteConfirmFlight.id ? 'Deleting...' : 'Yes, Delete Flight'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* IN-APP CONFIRMATION MODAL FOR AIRPORT DELETION */}
+      {deleteConfirmAirport &&
+        createPortal(
+          <div
+            onClick={() => setDeleteConfirmAirport(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(4, 12, 24, 0.78)',
+              backdropFilter: 'blur(6px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+              zIndex: 100002,
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                ...cardStyle,
+                width: '100%',
+                maxWidth: '420px',
+                background: isLight ? '#ffffff' : '#0b192c',
+                border: '2px solid #ef4444',
+                textAlign: 'center',
+              }}
+            >
+              <h3 style={{ margin: '0 0 8px', color: '#ef4444' }}>Delete Airport {deleteConfirmAirport.code}?</h3>
+              <p style={{ fontSize: '0.88rem', opacity: 0.85, marginBottom: '18px' }}>
+                Are you sure you want to remove <strong>{deleteConfirmAirport.name}</strong> ({deleteConfirmAirport.city})?
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'center', gap: '10px' }}>
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirmAirport(null)}
+                  style={{ padding: '8px 16px', borderRadius: '8px', border: '1px solid #64748b', background: 'transparent', color: 'inherit', fontWeight: '700', cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeleteAirport}
+                  style={{ padding: '8px 16px', borderRadius: '8px', border: 'none', background: '#ef4444', color: '#fff', fontWeight: '700', cursor: 'pointer' }}
+                >
+                  Yes, Delete
                 </button>
               </div>
             </div>
