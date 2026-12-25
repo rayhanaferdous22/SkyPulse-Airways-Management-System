@@ -41,7 +41,7 @@ const BAGGAGE_OPTIONS = [
   { id: '40kg Heavy (+20kg)', label: '40kg Heavy (+20kg)', fee: 2800 },
 ];
 
-// [নতুন] মোবাইল ব্যাংকিং (MFS) ওয়ালেটগুলোর ব্র্যান্ডেড কালার থিম ও ট্যাগ
+// মোবাইল ব্যাংকিং (MFS) ওয়ালেটগুলোর ব্র্যান্ডেড কালার থিম ও ট্যাগ
 const WALLET_THEMES = {
   bKash: { label: 'bKash', gradient: 'linear-gradient(135deg, #be185d 0%, #e11d48 100%)', color: '#fce7f3', tag: 'Instant MFS' },
   Nagad: { label: 'Nagad', gradient: 'linear-gradient(135deg, #c2410c 0%, #f97316 100%)', color: '#ffedd5', tag: 'Instant MFS' },
@@ -49,7 +49,7 @@ const WALLET_THEMES = {
   Upay: { label: 'Upay', gradient: 'linear-gradient(135deg, #0369a1 0%, #0284c7 100%)', color: '#e0f2fe', tag: 'UCB Fintech' },
 };
 
-// [নতুন] ব্যাংক ট্রান্সফারের জন্য জনপ্রিয় ব্যাংকগুলোর তালিকা
+// ব্যাংক ট্রান্সফারের জন্য জনপ্রিয় ব্যাংকগুলোর তালিকা
 const BANK_LIST = [
   'BRAC Bank PLC',
   'The City Bank PLC',
@@ -59,7 +59,7 @@ const BANK_LIST = [
   'Sonali Bank PLC',
 ];
 
-// [নতুন] কার্ডের প্রথম ডিজিট দেখে অটোমেটিক VISA / Mastercard / AMEX ডিটেক্ট করার ফাংশন
+// কার্ডের প্রথম ডিজিট দেখে অটোমেটিক VISA / Mastercard / AMEX ডিটেক্ট করার ফাংশন
 function detectCardBrand(cardNumber) {
   const digits = (cardNumber || '').replace(/\D/g, '');
   if (/^4/.test(digits)) {
@@ -87,7 +87,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const [destination, setDestination] = useState('');
   const [date, setDate] = useState('');
   const [routeType, setRouteType] = useState('all');
-  // [নতুন] ফ্লাইট শিডিউল ফিল্টার: 'upcoming' (Today + 15d) | 'history' (Last 30d)
   const [scheduleFilter, setScheduleFilter] = useState('upcoming');
   const [flights, setFlights] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -99,7 +98,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const [selectedSeatIds, setSelectedSeatIds] = useState([]);
   const [seatLoading, setSeatLoading] = useState(false);
   const [bookingLoading, setBookingLoading] = useState(false);
-  // [নতুন] পেমেন্টের সময় ধাপে ধাপে স্ট্যাটাস দেখানোর স্টেট
   const [paymentStatusText, setPaymentStatusText] = useState('');
   const [passengerName, setPassengerName] = useState(user?.name || '');
   const [passengerEmail, setPassengerEmail] = useState(user?.email || '');
@@ -108,7 +106,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const [emergencyContact, setEmergencyContact] = useState('');
   const [seatError, setSeatError] = useState('');
 
-  // Optional Add-ons
+  // Optional Add-ons & Dynamic Promo States
   const [selectedBaggage, setSelectedBaggage] = useState(BAGGAGE_OPTIONS[0]);
   const [promoInput, setPromoInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState(null);
@@ -204,7 +202,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     };
   }, [origin, destination, date]);
 
-  // 8-second auto-polling for My Bookings (তাই ম্যানুয়াল Refresh বাটন লাগবে না)
+  // 8-second auto-polling for My Bookings
   useEffect(() => {
     if (!user?.id) return;
     fetchUserBookings(true);
@@ -521,34 +519,46 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     return calculateSeatSubtotal() + Number(selectedBaggage?.fee || 0);
   };
 
+  // [আপডেটেড] ব্যাকএন্ড API থেকে আসা ডিসকাউন্ট হিসাব
   const calculateDiscount = () => {
     if (!appliedPromo) return 0;
-    const sub = calculateSubTotalWithBaggage();
-    if (appliedPromo.code === 'SKYPULSE10') return Math.round(sub * 0.1);
-    if (appliedPromo.code === 'FLY500') return Math.min(500, sub);
-    return 0;
+    return Number(appliedPromo.discount_amount || 0);
   };
 
   const calculateFinalTotal = () => {
     return Math.max(0, calculateSubTotalWithBaggage() - calculateDiscount());
   };
 
-  const handleApplyPromo = () => {
+  // [আপডেটেড] ডাইনামিক প্রোমো কোড ভ্যালিডেশন (/api/promos/validate)
+  const handleApplyPromo = async () => {
     const code = promoInput.trim().toUpperCase();
     if (!code) {
       setAppliedPromo(null);
       setPromoMessage('⚠️ Please enter a promo code first.');
       return;
     }
-    if (code === 'SKYPULSE10') {
-      setAppliedPromo({ code: 'SKYPULSE10', label: '10% Off' });
-      setPromoMessage('✅ Promo SKYPULSE10 applied! You saved 10%.');
-    } else if (code === 'FLY500') {
-      setAppliedPromo({ code: 'FLY500', label: '৳500 Off' });
-      setPromoMessage('✅ Promo FLY500 applied! ৳500 deducted from bill.');
-    } else {
+
+    try {
+      const res = await api.post('/promos/validate', {
+        code,
+        amount: calculateSubTotalWithBaggage(),
+      });
+
+      if (res.data?.status) {
+        setAppliedPromo({
+          code: res.data.promo_code,
+          discount_amount: Number(res.data.discount_amount || 0),
+        });
+        setPromoMessage(`✅ ${res.data.message}`);
+      } else {
+        setAppliedPromo(null);
+        setPromoMessage(`❌ ${res.data?.message || 'Invalid promo code.'}`);
+      }
+    } catch (err) {
       setAppliedPromo(null);
-      setPromoMessage('❌ Invalid promo code. Available: SKYPULSE10 or FLY500');
+      setPromoMessage(
+        `❌ ${err.response?.data?.message || 'Invalid or expired promo code.'}`
+      );
     }
   };
 
@@ -630,7 +640,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     setBookingLoading(true);
 
     try {
-      // [নতুন] মেথড অনুযায়ী ধাপে ধাপে পেমেন্ট গেটওয়ে প্রসেসিং মেসেজ
       const gatewayLabel =
         paymentMethod === 'Mobile Banking'
           ? mobileWallet
@@ -726,7 +735,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     destination.trim() !== '' &&
     origin.trim().toLowerCase() === destination.trim().toLowerCase();
 
-  // [নতুন] আজকের তারিখ ধরে Upcoming ও Past ফ্লাইট আলাদা করার লজিক
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
 
@@ -757,7 +765,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
 
   const holdingCount = myBookings.filter((b) => b.status === 'cancel_requested').length;
 
-  // [নতুন] লাইভ ভার্চুয়াল কার্ড প্রিভিউ এর ব্র্যান্ড ও ফরম্যাটেড নম্বর
   const cardBrand = detectCardBrand(cardNumber);
   const previewCardNumber = (() => {
     const digits = cardNumber.replace(/\D/g, '');
@@ -918,7 +925,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                   );
                 })}
 
-                {/* [নতুন] Available (Today + 15d) এবং Past Flights (Last 30d) ট্যাব বাটন */}
                 <div style={{ display: 'flex', gap: '8px', marginLeft: '6px' }}>
                   <button
                     type="button"
@@ -1089,7 +1095,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                         <span style={{ fontSize: '0.78rem', padding: '2px 8px', borderRadius: '6px', backgroundColor: palette.subPanelBg, fontWeight: '700' }}>
                           {flight.flight_number}
                         </span>
-                        {/* [নতুন] পুরোনো ফ্লাইটে DEPARTED ব্যাজ */}
                         {isPast && (
                           <span style={{ fontSize: '0.72rem', padding: '2px 8px', borderRadius: '999px', backgroundColor: 'rgba(100, 116, 139, 0.25)', color: '#94a3b8', fontWeight: '800' }}>
                             DEPARTED
@@ -1144,7 +1149,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                       <div style={{ fontSize: '0.8rem', marginBottom: '10px', color: isPast ? '#94a3b8' : Number(flight.available_seats) <= 5 ? '#ef4444' : '#10b981', fontWeight: '700' }}>
                         {isPast ? 'Completed Flight' : `${flight.available_seats} Seats Left`}
                       </div>
-                      {/* [নতুন] পুরোনো ফ্লাইটে বুকিং বাটন ডিজেবল করে Departed (History) দেখানো */}
                       <button
                         type="button"
                         disabled={isPast || Number(flight.available_seats) <= 0}
@@ -1179,7 +1183,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
       {/* TAB 2: MY BOOKED TICKETS */}
       {activeTab === 'bookings' && (
         <div style={{ backgroundColor: palette.cardBg, border: palette.cardBorder, borderRadius: '16px', padding: '24px' }}>
-          {/* [আপডেট] Refresh Status বাটনটি সরিয়ে দেওয়া হয়েছে (ব্যাকগ্রাউন্ডে ৮ সেকেন্ড পরপর অটো আপডেট হয়) */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
             <h3 style={{ margin: 0, color: palette.headingAccent }}>🎫 My Booked Tickets & Refund Status</h3>
           </div>
@@ -1218,7 +1221,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                       gap: '20px',
                     }}
                   >
-                    {/* [ফিক্স] flex: 1 ও minWidth: 0 দেওয়ায় অনেকগুলো সিট থাকলেও ডান পাশের বাটন নিচে নামবে না */}
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '6px' }}>
                         <span style={{ fontWeight: '800', fontSize: '1rem', color: palette.headingAccent }}>
@@ -1254,7 +1256,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                       )}
                     </div>
 
-                    {/* [ফিক্স] flexShrink: 0 দেওয়ায় দাম ও বাটন সবসময় ডান দিকে স্থির থাকবে */}
                     <div style={{ flexShrink: 0, textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '8px' }}>
                       <div style={{ fontSize: '1.25rem', fontWeight: '900', color: isCancelled ? '#ef4444' : palette.priceAccent }}>
                         {formatPrice(booking.total_price)}
@@ -1726,7 +1727,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                   )}
                 </form>
               ) : (
-                /* [নতুন] STEP 2: সব মেথডের (Card, Mobile Banking, Bank Transfer) জন্য প্রফেশনাল পেমেন্ট গেটওয়ে UI */
+                /* STEP 2: PAYMENT GATEWAY UI */
                 <form onSubmit={handleProcessPaymentAndBook}>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))', gap: '24px', alignItems: 'start' }}>
                     {/* LEFT: PAYMENT METHOD SELECTOR & LIVE PREVIEW CARDS */}
@@ -1763,7 +1764,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                         ))}
                       </div>
 
-                      {/* 1. CARD: লাইভ ভার্চুয়াল কার্ড প্রিভিউ ও অটো ব্র্যান্ড ডিটেকশন */}
+                      {/* 1. CARD */}
                       {paymentMethod === 'Card' && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                           <div style={{
@@ -1870,7 +1871,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                         </div>
                       )}
 
-                      {/* 2. MOBILE BANKING: ব্র্যান্ডেড ওয়ালেট কার্ড (bKash, Nagad, Rocket, Upay) */}
+                      {/* 2. MOBILE BANKING */}
                       {paymentMethod === 'Mobile Banking' && (() => {
                         const wallet = WALLET_THEMES[mobileWallet] || WALLET_THEMES.bKash;
                         return (
@@ -1954,7 +1955,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                         );
                       })()}
 
-                      {/* 3. BANK TRANSFER: ডিজিটাল ব্যাংক স্লিপ প্রিভিউ ও ব্যাংক সিলেক্টর */}
+                      {/* 3. BANK TRANSFER */}
                       {paymentMethod === 'Bank Transfer' && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                           <div style={{
@@ -2012,7 +2013,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
 
                         <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
                           <input
-                            placeholder="SKYPULSE10 or FLY500"
+                            placeholder="Enter promo code"
                             value={promoInput}
                             onChange={(e) => setPromoInput(e.target.value)}
                             style={inputStyle(theme)}
