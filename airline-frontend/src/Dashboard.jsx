@@ -173,8 +173,13 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
         const list = res.data.promos;
         setActivePromos(list);
 
+        const storageKey = user?.id ? `used_promos_user_${user.id}` : 'used_promos_guest';
+        const localUsedPromos = JSON.parse(localStorage.getItem(storageKey) || '[]');
         const seenIds = JSON.parse(localStorage.getItem('seen_promo_ids') || '[]');
-        const latestUnseen = list.find((p) => !seenIds.includes(p.id));
+
+        const latestUnseen = list.find(
+          (p) => !seenIds.includes(p.id) && !localUsedPromos.includes((p.code || '').toUpperCase())
+        );
         if (latestUnseen) {
           setNewPromoPopup(latestUnseen);
         }
@@ -188,7 +193,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     fetchActivePromos();
     const promoInterval = setInterval(fetchActivePromos, 30000);
     return () => clearInterval(promoInterval);
-  }, []);
+  }, [user?.id]);
 
   const handleDismissPromoPopup = (promoId) => {
     const seenIds = JSON.parse(localStorage.getItem('seen_promo_ids') || '[]');
@@ -308,7 +313,11 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
         const usedCodes = list
           .filter((b) => b.status !== 'cancelled' && b.promo_code)
           .map((b) => b.promo_code.toUpperCase());
-        setUsedPromoCodes(Array.from(new Set(usedCodes)));
+
+        const storageKey = `used_promos_user_${user.id}`;
+        const localUsed = JSON.parse(localStorage.getItem(storageKey) || '[]');
+        const mergedUsed = Array.from(new Set([...usedCodes, ...localUsed]));
+        setUsedPromoCodes(mergedUsed);
 
         setMyBookings(list);
       }
@@ -740,6 +749,18 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
       });
 
       if (res.data.status) {
+        // প্রোমো কোডটি সফলভাবে ব্যবহার (avail) করার সাথে সাথে তাৎক্ষণিক অটো-রিমুভ ও localStorage-এ সেভ
+        if (appliedPromo?.code) {
+          const usedCodeUpper = appliedPromo.code.toUpperCase();
+          setUsedPromoCodes((prev) => Array.from(new Set([...prev, usedCodeUpper])));
+
+          const storageKey = `used_promos_user_${user.id}`;
+          const stored = JSON.parse(localStorage.getItem(storageKey) || '[]');
+          if (!stored.includes(usedCodeUpper)) {
+            localStorage.setItem(storageKey, JSON.stringify([...stored, usedCodeUpper]));
+          }
+        }
+
         const b = res.data.booking;
         prevStatusMapRef.current[b.id] = 'confirmed';
         setSelectedFlight(null);
@@ -835,10 +856,15 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
 
   const holdingCount = myBookings.filter((b) => b.status === 'cancel_requested').length;
 
-  // যেসব অ্যাক্টিভ প্রোমো ইউজার এখনো ব্যবহার (avail) করেনি, শুধু সেগুলোই ব্যাজে গুনবে
-  const unreadPromoCount = activePromos.filter(
-    (p) => !usedPromoCodes.includes((p.code || '').toUpperCase())
-  ).length;
+  // শুধু সেই অ্যাক্টিভ প্রোমোগুলোই দেখাবে ও ব্যাজে গুনবে যেগুলো ইউজার এখনো ব্যবহার (avail) করেনি
+  const promoStorageKey = user?.id ? `used_promos_user_${user.id}` : 'used_promos_guest';
+  const localUsedPromos = JSON.parse(localStorage.getItem(promoStorageKey) || '[]');
+  const allUsedPromos = Array.from(new Set([...usedPromoCodes, ...localUsedPromos]));
+
+  const availablePromos = activePromos.filter(
+    (p) => !allUsedPromos.includes((p.code || '').toUpperCase())
+  );
+  const unreadPromoCount = availablePromos.length;
 
   const cardBrand = detectCardBrand(cardNumber);
   const previewCardNumber = (() => {
@@ -946,75 +972,55 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                   </button>
                 </div>
 
-                {activePromos.length === 0 ? (
+                {availablePromos.length === 0 ? (
                   <div style={{ fontSize: '0.82rem', color: palette.textSecondary }}>
                     No active offers right now.
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '260px', overflowY: 'auto' }}>
-                    {activePromos.map((p) => {
-                      const isUsed = usedPromoCodes.includes((p.code || '').toUpperCase());
-                      return (
-                        <div
-                          key={p.id}
+                    {availablePromos.map((p) => (
+                      <div
+                        key={p.id}
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: '10px',
+                          backgroundColor: palette.subPanelBg,
+                          border: palette.subPanelBorder,
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '8px',
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: '800', fontSize: '0.92rem', color: palette.headingAccent }}>
+                            {p.code}
+                          </div>
+                          <div style={{ fontSize: '0.75rem', color: palette.textSecondary }}>
+                            {p.type === 'percentage' ? `${p.value}% OFF` : `৳${p.value} OFF`}
+                            {p.max_discount ? ` (Max ৳${Number(p.max_discount).toLocaleString()})` : ''}
+                            {p.expires_at ? ` • Till ${p.expires_at}` : ''}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyPromo(p.code)}
                           style={{
-                            padding: '10px 12px',
-                            borderRadius: '10px',
-                            backgroundColor: palette.subPanelBg,
-                            border: palette.subPanelBorder,
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: '8px',
-                            opacity: isUsed ? 0.72 : 1,
+                            padding: '5px 10px',
+                            borderRadius: '6px',
+                            border: 'none',
+                            background: copiedCode === p.code ? '#10b981' : '#0284c7',
+                            color: '#ffffff',
+                            fontSize: '0.74rem',
+                            fontWeight: '700',
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
                           }}
                         >
-                          <div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                              <span style={{ fontWeight: '800', fontSize: '0.92rem', color: palette.headingAccent }}>
-                                {p.code}
-                              </span>
-                              {isUsed && (
-                                <span
-                                  style={{
-                                    fontSize: '0.68rem',
-                                    padding: '1px 6px',
-                                    borderRadius: '999px',
-                                    background: 'rgba(16,185,129,0.2)',
-                                    color: '#10b981',
-                                    fontWeight: '700',
-                                  }}
-                                >
-                                  Used
-                                </span>
-                              )}
-                            </div>
-                            <div style={{ fontSize: '0.75rem', color: palette.textSecondary }}>
-                              {p.type === 'percentage' ? `${p.value}% OFF` : `৳${p.value} OFF`}
-                              {p.max_discount ? ` (Max ৳${Number(p.max_discount).toLocaleString()})` : ''}
-                              {p.expires_at ? ` • Till ${p.expires_at}` : ''}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyPromo(p.code)}
-                            style={{
-                              padding: '5px 10px',
-                              borderRadius: '6px',
-                              border: 'none',
-                              background: copiedCode === p.code ? '#10b981' : '#0284c7',
-                              color: '#ffffff',
-                              fontSize: '0.74rem',
-                              fontWeight: '700',
-                              cursor: 'pointer',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            {copiedCode === p.code ? 'Copied!' : 'Copy'}
-                          </button>
-                        </div>
-                      );
-                    })}
+                          {copiedCode === p.code ? 'Copied!' : 'Copy'}
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
