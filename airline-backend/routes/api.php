@@ -346,3 +346,18 @@ Route::delete('/admin/crews/assignments/{id}', function ($id) {
         'message' => 'Crew assignment removed.',
     ]);
 });
+// Active Promos for User Notifications
+Route::get('/promos/active', function () {
+    $promos = \App\Models\PromoCode::where('is_active', true)
+        ->where(function ($q) {
+            $q->whereNull('expires_at')
+              ->orWhereDate('expires_at', '>=', now()->toDateString());
+        })
+        ->orderBy('created_at', 'desc')
+        ->get(['id', 'code', 'type', 'value', 'max_discount', 'expires_at', 'created_at']);
+
+    return response()->json([
+        'status' => true,
+        'promos' => $promos,
+    ]);
+});
