@@ -112,6 +112,12 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const [appliedPromo, setAppliedPromo] = useState(null);
   const [promoMessage, setPromoMessage] = useState('');
 
+  // Live Promo Notification States
+  const [activePromos, setActivePromos] = useState([]);
+  const [promoNotifOpen, setPromoNotifOpen] = useState(false);
+  const [newPromoPopup, setNewPromoPopup] = useState(null);
+  const [copiedCode, setCopiedCode] = useState('');
+
   // Payment Gateway States
   const [paymentMethod, setPaymentMethod] = useState('Card');
   const [cardNumber, setCardNumber] = useState('');
@@ -157,6 +163,46 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
 
   const getEconomyPrice = (flight) =>
     Number(flight?.pricing?.dynamic_price ?? flight?.price ?? 0);
+
+  // Fetch Active Promos for Live Notifications
+  const fetchActivePromos = async () => {
+    try {
+      const res = await api.get('/promos/active');
+      if (res.data?.status && Array.isArray(res.data.promos)) {
+        const list = res.data.promos;
+        setActivePromos(list);
+
+        const seenIds = JSON.parse(localStorage.getItem('seen_promo_ids') || '[]');
+        const latestUnseen = list.find((p) => !seenIds.includes(p.id));
+        if (latestUnseen) {
+          setNewPromoPopup(latestUnseen);
+        }
+      }
+    } catch (err) {
+      // Silently ignore if route is not yet available
+    }
+  };
+
+  useEffect(() => {
+    fetchActivePromos();
+    const promoInterval = setInterval(fetchActivePromos, 30000);
+    return () => clearInterval(promoInterval);
+  }, []);
+
+  const handleDismissPromoPopup = (promoId) => {
+    const seenIds = JSON.parse(localStorage.getItem('seen_promo_ids') || '[]');
+    if (!seenIds.includes(promoId)) {
+      localStorage.setItem('seen_promo_ids', JSON.stringify([...seenIds, promoId]));
+    }
+    setNewPromoPopup(null);
+  };
+
+  const handleCopyPromo = (code) => {
+    navigator.clipboard.writeText(code);
+    setCopiedCode(code);
+    setPromoInput(code); // Auto-fill promo input for quick checkout use
+    setTimeout(() => setCopiedCode(''), 2000);
+  };
 
   const fetchAirports = async () => {
     try {
@@ -424,7 +470,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     setSeatError('');
     setPaymentStatusText('');
     setSelectedBaggage(BAGGAGE_OPTIONS[0]);
-    setPromoInput('');
     setAppliedPromo(null);
     setPromoMessage('');
     setPassengerName(user?.name || '');
@@ -519,7 +564,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     return calculateSeatSubtotal() + Number(selectedBaggage?.fee || 0);
   };
 
-  // [আপডেটেড] ব্যাকএন্ড API থেকে আসা ডিসকাউন্ট হিসাব
+  // ব্যাকএন্ড API থেকে আসা ডিসকাউন্ট হিসাব
   const calculateDiscount = () => {
     if (!appliedPromo) return 0;
     return Number(appliedPromo.discount_amount || 0);
@@ -529,7 +574,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     return Math.max(0, calculateSubTotalWithBaggage() - calculateDiscount());
   };
 
-  // [আপডেটেড] ডাইনামিক প্রোমো কোড ভ্যালিডেশন (/api/promos/validate)
+  // ডাইনামিক প্রোমো কোড ভ্যালিডেশন (/api/promos/validate)
   const handleApplyPromo = async () => {
     const code = promoInput.trim().toUpperCase();
     if (!code) {
@@ -678,6 +723,8 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
         setCheckoutStep('seats');
         setSelectedSeatIds([]);
         setPaymentStatusText('');
+        setPromoInput('');
+        setAppliedPromo(null);
         fetchFlights({ origin, destination, date }, false);
         setActiveTab('bookings');
         fetchUserBookings(true);
@@ -774,7 +821,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
 
   return (
     <div style={{ width: '100%', maxWidth: '1050px', margin: '0 auto', color: palette.textPrimary }}>
-      {/* Top Navigation Tabs, Currency Switcher & Profile Avatar Pill */}
+      {/* Top Navigation Tabs, Offers Bell, Currency Switcher & Profile Avatar Pill */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
           <button
@@ -804,8 +851,128 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
           </button>
         </div>
 
-        {/* Right Controls: Currency Selector + Profile Avatar Pill */}
+        {/* Right Controls: Offers Bell + Currency Selector + Profile Avatar Pill */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          {/* Promo Offers Notification Bell */}
+          <div style={{ position: 'relative' }}>
+            <button
+              type="button"
+              onClick={() => setPromoNotifOpen((prev) => !prev)}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 14px',
+                borderRadius: '10px',
+                border: isLight ? '1.5px solid #0284c7' : '1px solid rgba(94, 234, 212, 0.45)',
+                backgroundColor: isLight ? '#e0f2fe' : '#0f172a',
+                color: isLight ? '#0369a1' : '#5eead4',
+                fontWeight: '700',
+                fontSize: '0.85rem',
+                cursor: 'pointer',
+              }}
+            >
+              <span>🔔 Offers</span>
+              {activePromos.length > 0 && (
+                <span
+                  style={{
+                    background: '#ef4444',
+                    color: '#ffffff',
+                    borderRadius: '999px',
+                    padding: '1px 7px',
+                    fontSize: '0.72rem',
+                    fontWeight: '800',
+                  }}
+                >
+                  {activePromos.length}
+                </span>
+              )}
+            </button>
+
+            {promoNotifOpen && (
+              <div
+                style={{
+                  position: 'absolute',
+                  right: 0,
+                  top: '48px',
+                  width: '310px',
+                  backgroundColor: palette.modalBg,
+                  color: palette.textPrimary,
+                  border: isLight ? '1.5px solid #0284c7' : '1px solid #38bdf8',
+                  borderRadius: '14px',
+                  padding: '14px',
+                  zIndex: 9999,
+                  boxShadow: '0 16px 40px rgba(0, 0, 0, 0.45)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                  <span style={{ fontWeight: '800', fontSize: '0.9rem', color: palette.headingAccent }}>
+                    🏷️ Available Promo Codes
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPromoNotifOpen(false)}
+                    style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: '0.9rem' }}
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                {activePromos.length === 0 ? (
+                  <div style={{ fontSize: '0.82rem', color: palette.textSecondary }}>
+                    No active offers right now.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '260px', overflowY: 'auto' }}>
+                    {activePromos.map((p) => (
+                      <div
+                        key={p.id}
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: '10px',
+                          backgroundColor: palette.subPanelBg,
+                          border: palette.subPanelBorder,
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '8px',
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: '800', fontSize: '0.92rem', color: palette.headingAccent }}>
+                            {p.code}
+                          </div>
+                          <div style={{ fontSize: '0.75rem', color: palette.textSecondary }}>
+                            {p.type === 'percentage' ? `${p.value}% OFF` : `৳${p.value} OFF`}
+                            {p.max_discount ? ` (Max ৳${Number(p.max_discount).toLocaleString()})` : ''}
+                            {p.expires_at ? ` • Till ${p.expires_at}` : ''}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyPromo(p.code)}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '6px',
+                            border: 'none',
+                            background: copiedCode === p.code ? '#10b981' : '#0284c7',
+                            color: '#ffffff',
+                            fontSize: '0.74rem',
+                            fontWeight: '700',
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {copiedCode === p.code ? 'Copied!' : 'Copy'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           <div style={{
             display: 'flex',
             alignItems: 'center',
@@ -1309,6 +1476,83 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
           )}
         </div>
       )}
+
+      {/* LIVE NEW PROMO NOTIFICATION POP-UP */}
+      {newPromoPopup &&
+        createPortal(
+          <div
+            style={{
+              position: 'fixed',
+              bottom: '24px',
+              right: '24px',
+              width: '330px',
+              padding: '18px',
+              borderRadius: '16px',
+              background: 'linear-gradient(135deg, #0c4a6e 0%, #0284c7 100%)',
+              color: '#ffffff',
+              boxShadow: '0 20px 50px rgba(0, 0, 0, 0.45)',
+              zIndex: 100001,
+              border: '1.5px solid #7dd3fc',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+              <span style={{ fontWeight: '800', fontSize: '0.96rem' }}>🎉 New Promo Offer Unlocked!</span>
+              <button
+                type="button"
+                onClick={() => handleDismissPromoPopup(newPromoPopup.id)}
+                style={{ background: 'transparent', border: 'none', color: '#ffffff', cursor: 'pointer', fontSize: '1rem' }}
+              >
+                ✕
+              </button>
+            </div>
+            <p style={{ fontSize: '0.86rem', margin: '6px 0 14px', lineHeight: '1.45' }}>
+              Use code <strong style={{ color: '#fde68a' }}>{newPromoPopup.code}</strong> to get{' '}
+              <strong>
+                {newPromoPopup.type === 'percentage'
+                  ? `${newPromoPopup.value}% OFF`
+                  : `৳${newPromoPopup.value} OFF`}
+              </strong>
+              {newPromoPopup.max_discount ? ` (up to ৳${Number(newPromoPopup.max_discount).toLocaleString()})` : ''}
+              {newPromoPopup.expires_at ? ` • Valid till ${newPromoPopup.expires_at}` : ''}.
+            </p>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => handleCopyPromo(newPromoPopup.code)}
+                style={{
+                  flex: 1,
+                  padding: '9px 12px',
+                  borderRadius: '9px',
+                  border: 'none',
+                  background: copiedCode === newPromoPopup.code ? '#059669' : '#10b981',
+                  color: '#ffffff',
+                  fontWeight: '800',
+                  cursor: 'pointer',
+                  fontSize: '0.84rem',
+                }}
+              >
+                {copiedCode === newPromoPopup.code ? '✓ Copied & Ready!' : 'Copy Code'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDismissPromoPopup(newPromoPopup.id)}
+                style={{
+                  padding: '9px 14px',
+                  borderRadius: '9px',
+                  border: '1px solid rgba(255,255,255,0.5)',
+                  background: 'transparent',
+                  color: '#ffffff',
+                  fontWeight: '700',
+                  cursor: 'pointer',
+                  fontSize: '0.84rem',
+                }}
+              >
+                Got it
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* POP-UP MODAL 1: CONFIRM CANCELLATION REQUEST */}
       {cancelConfirmBooking &&
