@@ -117,6 +117,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const [promoNotifOpen, setPromoNotifOpen] = useState(false);
   const [newPromoPopup, setNewPromoPopup] = useState(null);
   const [copiedCode, setCopiedCode] = useState('');
+  const [usedPromoCodes, setUsedPromoCodes] = useState([]);
 
   // Payment Gateway States
   const [paymentMethod, setPaymentMethod] = useState('Card');
@@ -197,10 +198,26 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     setNewPromoPopup(null);
   };
 
-  const handleCopyPromo = (code) => {
+  // সাইড পপ-আপ ১০ সেকেন্ড পর অটো বন্ধ হওয়ার টাইমার
+  useEffect(() => {
+    if (!newPromoPopup) return;
+    const timer = setTimeout(() => {
+      handleDismissPromoPopup(newPromoPopup.id);
+    }, 10000); // 10 seconds
+
+    return () => clearTimeout(timer);
+  }, [newPromoPopup]);
+
+  const handleCopyPromo = (code, promoIdToDismiss = null) => {
     navigator.clipboard.writeText(code);
     setCopiedCode(code);
     setPromoInput(code); // Auto-fill promo input for quick checkout use
+
+    // পপ-আপ থেকে কপি করলে পপ-আপটি সাথে সাথেই বন্ধ হবে
+    if (promoIdToDismiss) {
+      handleDismissPromoPopup(promoIdToDismiss);
+    }
+
     setTimeout(() => setCopiedCode(''), 2000);
   };
 
@@ -286,6 +303,12 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
           }
           prevStatusMapRef.current[b.id] = b.status;
         });
+
+        // ইউজার ইতিমধ্যে কোন কোন প্রোমো কোড ব্যবহার (avail) করেছে তা বের করা
+        const usedCodes = list
+          .filter((b) => b.status !== 'cancelled' && b.promo_code)
+          .map((b) => b.promo_code.toUpperCase());
+        setUsedPromoCodes(Array.from(new Set(usedCodes)));
 
         setMyBookings(list);
       }
@@ -812,6 +835,11 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
 
   const holdingCount = myBookings.filter((b) => b.status === 'cancel_requested').length;
 
+  // যেসব অ্যাক্টিভ প্রোমো ইউজার এখনো ব্যবহার (avail) করেনি, শুধু সেগুলোই ব্যাজে গুনবে
+  const unreadPromoCount = activePromos.filter(
+    (p) => !usedPromoCodes.includes((p.code || '').toUpperCase())
+  ).length;
+
   const cardBrand = detectCardBrand(cardNumber);
   const previewCardNumber = (() => {
     const digits = cardNumber.replace(/\D/g, '');
@@ -873,7 +901,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
               }}
             >
               <span>🔔 Offers</span>
-              {activePromos.length > 0 && (
+              {unreadPromoCount > 0 && (
                 <span
                   style={{
                     background: '#ef4444',
@@ -884,7 +912,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                     fontWeight: '800',
                   }}
                 >
-                  {activePromos.length}
+                  {unreadPromoCount}
                 </span>
               )}
             </button>
@@ -924,49 +952,69 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '260px', overflowY: 'auto' }}>
-                    {activePromos.map((p) => (
-                      <div
-                        key={p.id}
-                        style={{
-                          padding: '10px 12px',
-                          borderRadius: '10px',
-                          backgroundColor: palette.subPanelBg,
-                          border: palette.subPanelBorder,
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: '8px',
-                        }}
-                      >
-                        <div>
-                          <div style={{ fontWeight: '800', fontSize: '0.92rem', color: palette.headingAccent }}>
-                            {p.code}
-                          </div>
-                          <div style={{ fontSize: '0.75rem', color: palette.textSecondary }}>
-                            {p.type === 'percentage' ? `${p.value}% OFF` : `৳${p.value} OFF`}
-                            {p.max_discount ? ` (Max ৳${Number(p.max_discount).toLocaleString()})` : ''}
-                            {p.expires_at ? ` • Till ${p.expires_at}` : ''}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyPromo(p.code)}
+                    {activePromos.map((p) => {
+                      const isUsed = usedPromoCodes.includes((p.code || '').toUpperCase());
+                      return (
+                        <div
+                          key={p.id}
                           style={{
-                            padding: '5px 10px',
-                            borderRadius: '6px',
-                            border: 'none',
-                            background: copiedCode === p.code ? '#10b981' : '#0284c7',
-                            color: '#ffffff',
-                            fontSize: '0.74rem',
-                            fontWeight: '700',
-                            cursor: 'pointer',
-                            whiteSpace: 'nowrap',
+                            padding: '10px 12px',
+                            borderRadius: '10px',
+                            backgroundColor: palette.subPanelBg,
+                            border: palette.subPanelBorder,
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '8px',
+                            opacity: isUsed ? 0.72 : 1,
                           }}
                         >
-                          {copiedCode === p.code ? 'Copied!' : 'Copy'}
-                        </button>
-                      </div>
-                    ))}
+                          <div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              <span style={{ fontWeight: '800', fontSize: '0.92rem', color: palette.headingAccent }}>
+                                {p.code}
+                              </span>
+                              {isUsed && (
+                                <span
+                                  style={{
+                                    fontSize: '0.68rem',
+                                    padding: '1px 6px',
+                                    borderRadius: '999px',
+                                    background: 'rgba(16,185,129,0.2)',
+                                    color: '#10b981',
+                                    fontWeight: '700',
+                                  }}
+                                >
+                                  Used
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: '0.75rem', color: palette.textSecondary }}>
+                              {p.type === 'percentage' ? `${p.value}% OFF` : `৳${p.value} OFF`}
+                              {p.max_discount ? ` (Max ৳${Number(p.max_discount).toLocaleString()})` : ''}
+                              {p.expires_at ? ` • Till ${p.expires_at}` : ''}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyPromo(p.code)}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '6px',
+                              border: 'none',
+                              background: copiedCode === p.code ? '#10b981' : '#0284c7',
+                              color: '#ffffff',
+                              fontSize: '0.74rem',
+                              fontWeight: '700',
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {copiedCode === p.code ? 'Copied!' : 'Copy'}
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1518,7 +1566,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
             <div style={{ display: 'flex', gap: '8px' }}>
               <button
                 type="button"
-                onClick={() => handleCopyPromo(newPromoPopup.code)}
+                onClick={() => handleCopyPromo(newPromoPopup.code, newPromoPopup.id)}
                 style={{
                   flex: 1,
                   padding: '9px 12px',
