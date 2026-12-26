@@ -63,11 +63,8 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
   const [editingAirportId, setEditingAirportId] = useState(null);
   const [deleteConfirmAirport, setDeleteConfirmAirport] = useState(null);
 
-  // Promo Code Management States
-  const [promos, setPromos] = useState([
-    { id: 1, code: 'SKYPULSE10', type: 'percentage', value: 10, max_discount: 2000, expires_at: '2027-12-31', is_active: true },
-    { id: 2, code: 'FLY500', type: 'fixed', value: 500, max_discount: 500, expires_at: '2027-06-30', is_active: true },
-  ]);
+  // Promo Code Management States (ডাটাবেস থেকে লোড হবে)
+  const [promos, setPromos] = useState([]);
   const [editingPromoId, setEditingPromoId] = useState(null);
   const [promoForm, setPromoForm] = useState({
     code: '',
@@ -126,7 +123,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
 
       if (promoRes?.data) {
         const list = Array.isArray(promoRes.data) ? promoRes.data : promoRes.data.promos || [];
-        if (list.length > 0) setPromos(list);
+        setPromos(list);
       }
     } catch (err) {
       if (showLoader) {
@@ -757,15 +754,18 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     }
   };
 
-  // Promo Code CRUD Handlers
+  // Promo Code CRUD Handlers (Strictly Database-Driven)
   const handleSavePromo = async (e) => {
     e.preventDefault();
     const payload = {
-      ...promoForm,
       code: promoForm.code.trim().toUpperCase(),
+      type: promoForm.type,
       value: Number(promoForm.value || 0),
-      max_discount: Number(promoForm.max_discount || 0),
+      max_discount: promoForm.max_discount ? Number(promoForm.max_discount) : null,
+      expires_at: promoForm.expires_at || null,
+      is_active: Boolean(promoForm.is_active),
     };
+
     if (!payload.code || payload.value <= 0) {
       showToast('error', 'Please enter a valid promo code and discount value.');
       return;
@@ -773,19 +773,24 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
 
     try {
       if (editingPromoId) {
-        await api.put(`/admin/promos/${editingPromoId}`, payload).catch(() => null);
-        setPromos((prev) => prev.map((p) => (p.id === editingPromoId ? { ...p, ...payload } : p)));
-        showToast('success', `Promo code ${payload.code} updated.`);
+        await api.put(`/admin/promos/${editingPromoId}`, payload);
+        showToast('success', `Promo code ${payload.code} updated in database.`);
         setEditingPromoId(null);
       } else {
-        const res = await api.post('/admin/promos', payload).catch(() => null);
-        const created = res?.data?.promo || { ...payload, id: Date.now() };
-        setPromos((prev) => [created, ...prev]);
-        showToast('success', `Promo code ${payload.code} created.`);
+        await api.post('/admin/promos', payload);
+        showToast('success', `Promo code ${payload.code} saved to database.`);
       }
-      setPromoForm({ code: '', type: 'percentage', value: '', max_discount: '', expires_at: '', is_active: true });
+      setPromoForm({
+        code: '',
+        type: 'percentage',
+        value: '',
+        max_discount: '',
+        expires_at: '',
+        is_active: true,
+      });
+      await fetchAllData(false);
     } catch (err) {
-      showToast('error', err.response?.data?.message || 'Failed to save promo code.');
+      showToast('error', err.response?.data?.message || 'Failed to save promo code to database.');
     }
   };
 
@@ -803,17 +808,23 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
 
   const handleTogglePromoStatus = async (promo) => {
     const updatedStatus = !promo.is_active;
-    await api.patch(`/admin/promos/${promo.id}`, { is_active: updatedStatus }).catch(() => null);
-    setPromos((prev) =>
-      prev.map((p) => (p.id === promo.id ? { ...p, is_active: updatedStatus } : p))
-    );
-    showToast('success', `${promo.code} is now ${updatedStatus ? 'Active' : 'Inactive'}.`);
+    try {
+      await api.patch(`/admin/promos/${promo.id}`, { is_active: updatedStatus });
+      showToast('success', `${promo.code} is now ${updatedStatus ? 'Active' : 'Inactive'}.`);
+      await fetchAllData(false);
+    } catch (err) {
+      showToast('error', err.response?.data?.message || 'Failed to update promo status.');
+    }
   };
 
   const handleDeletePromo = async (promo) => {
-    await api.delete(`/admin/promos/${promo.id}`).catch(() => null);
-    setPromos((prev) => prev.filter((p) => p.id !== promo.id));
-    showToast('success', `Promo code ${promo.code} removed.`);
+    try {
+      await api.delete(`/admin/promos/${promo.id}`);
+      showToast('success', `Promo code ${promo.code} removed from database.`);
+      await fetchAllData(false);
+    } catch (err) {
+      showToast('error', err.response?.data?.message || 'Failed to delete promo code.');
+    }
   };
 
   // User Role Handler
@@ -1606,70 +1617,76 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
 
                 <div style={cardStyle}>
                   <h3 style={{ marginTop: 0 }}>🎟️ Active & Scheduled Promos ({promos.length})</h3>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                    {promos.map((p) => (
-                      <div
-                        key={p.id}
-                        style={{
-                          padding: '12px 14px',
-                          borderRadius: '12px',
-                          background: isLight ? 'rgba(15,23,42,0.04)' : 'rgba(255,255,255,0.04)',
-                          border: p.is_active ? '1px solid rgba(16,185,129,0.4)' : '1px solid rgba(148,163,184,0.25)',
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          flexWrap: 'wrap',
-                          gap: '10px',
-                        }}
-                      >
-                        <div>
-                          <div style={{ fontWeight: '800', fontSize: '0.96rem', color: isLight ? '#0284c7' : '#97feed' }}>
-                            {p.code}{' '}
-                            <span
-                              style={{
-                                marginLeft: '6px',
-                                padding: '2px 8px',
-                                borderRadius: '999px',
-                                fontSize: '0.7rem',
-                                background: p.is_active ? 'rgba(16,185,129,0.18)' : 'rgba(244,63,94,0.18)',
-                                color: p.is_active ? '#10b981' : '#f43f5e',
-                              }}
+                  {promos.length === 0 ? (
+                    <p style={{ opacity: 0.7, fontSize: '0.88rem', margin: 0 }}>
+                      No promo codes found in database. Create your first promo code on the left.
+                    </p>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      {promos.map((p) => (
+                        <div
+                          key={p.id}
+                          style={{
+                            padding: '12px 14px',
+                            borderRadius: '12px',
+                            background: isLight ? 'rgba(15,23,42,0.04)' : 'rgba(255,255,255,0.04)',
+                            border: p.is_active ? '1px solid rgba(16,185,129,0.4)' : '1px solid rgba(148,163,184,0.25)',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            flexWrap: 'wrap',
+                            gap: '10px',
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontWeight: '800', fontSize: '0.96rem', color: isLight ? '#0284c7' : '#97feed' }}>
+                              {p.code}{' '}
+                              <span
+                                style={{
+                                  marginLeft: '6px',
+                                  padding: '2px 8px',
+                                  borderRadius: '999px',
+                                  fontSize: '0.7rem',
+                                  background: p.is_active ? 'rgba(16,185,129,0.18)' : 'rgba(244,63,94,0.18)',
+                                  color: p.is_active ? '#10b981' : '#f43f5e',
+                                }}
+                              >
+                                {p.is_active ? 'ACTIVE' : 'INACTIVE'}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: '0.8rem', opacity: 0.78, marginTop: '3px' }}>
+                              {p.type === 'percentage' ? `${p.value}% Off` : `৳${p.value} Flat Off`}
+                              {p.max_discount ? ` • Max ৳${Number(p.max_discount).toLocaleString()}` : ''}
+                              {p.expires_at ? ` • Expires: ${p.expires_at}` : ''}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleTogglePromoStatus(p)}
+                              style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid rgba(148,163,184,0.4)', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: '0.76rem', fontWeight: '600' }}
                             >
-                              {p.is_active ? 'ACTIVE' : 'INACTIVE'}
-                            </span>
-                          </div>
-                          <div style={{ fontSize: '0.8rem', opacity: 0.78, marginTop: '3px' }}>
-                            {p.type === 'percentage' ? `${p.value}% Off` : `৳${p.value} Flat Off`}
-                            {p.max_discount ? ` • Max ৳${Number(p.max_discount).toLocaleString()}` : ''}
-                            {p.expires_at ? ` • Expires: ${p.expires_at}` : ''}
+                              {p.is_active ? 'Disable' : 'Enable'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleEditPromo(p)}
+                              style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid rgba(14,165,233,0.45)', background: 'transparent', color: '#0ea5e9', cursor: 'pointer', fontSize: '0.76rem', fontWeight: '600' }}
+                            >
+                              ✏️
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeletePromo(p)}
+                              style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid rgba(244,63,94,0.45)', background: 'transparent', color: '#f43f5e', cursor: 'pointer', fontSize: '0.76rem', fontWeight: '600' }}
+                            >
+                              🗑️
+                            </button>
                           </div>
                         </div>
-                        <div style={{ display: 'flex', gap: '6px' }}>
-                          <button
-                            type="button"
-                            onClick={() => handleTogglePromoStatus(p)}
-                            style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid rgba(148,163,184,0.4)', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: '0.76rem', fontWeight: '600' }}
-                          >
-                            {p.is_active ? 'Disable' : 'Enable'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleEditPromo(p)}
-                            style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid rgba(14,165,233,0.45)', background: 'transparent', color: '#0ea5e9', cursor: 'pointer', fontSize: '0.76rem', fontWeight: '600' }}
-                          >
-                            ✏️
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeletePromo(p)}
-                            style={{ padding: '5px 10px', borderRadius: '8px', border: '1px solid rgba(244,63,94,0.45)', background: 'transparent', color: '#f43f5e', cursor: 'pointer', fontSize: '0.76rem', fontWeight: '600' }}
-                          >
-                            🗑️
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
