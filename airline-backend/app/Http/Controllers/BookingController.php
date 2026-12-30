@@ -8,6 +8,8 @@ use App\Models\Seat;
 use App\Services\DynamicPricingService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class BookingController extends Controller
@@ -47,7 +49,7 @@ class BookingController extends Controller
             $seats = Seat::where('flight_id', $flight->id)->orderBy('id')->get();
         }
 
-        // Dynamic Pricing যুক্ত করা হচ্ছে যাতে সিট সিলেকশন পেজেও লাইভ দাম দেখায়
+        // Dynamic Pricing যুক্ত করা হচ্ছে যাতে সিট সিলেকশন পেজেও লাইভ দাম দেখায়
         $pricingService = new DynamicPricingService();
         $flight->pricing = $pricingService->calculatePrice(
             (float) $flight->price,
@@ -208,10 +210,13 @@ class BookingController extends Controller
 
             $flight->decrement('available_seats', $seats->count());
 
+            // Auto-sync booking to Google Sheet (non-blocking if URL is set)
+            $this->syncBookingToGoogleSheet($booking->load('flight'));
+
             return response()->json([
                 'status'  => true,
                 'message' => 'Payment verified and booking confirmed!',
-                'booking' => $booking->load('flight'),
+                'booking' => $booking,
                 'pricing' => $pricing,
             ], 201);
         });
@@ -266,5 +271,32 @@ class BookingController extends Controller
             'status'   => true,
             'bookings' => $bookings,
         ]);
+    }
+
+    // Send confirmed booking row to Google Sheet via Apps Script Web App
+    private function syncBookingToGoogleSheet(Booking $booking): void
+    {
+        $webhookUrl = env('GOOGLE_SHEET_WEBHOOK_URL');
+        if (empty($webhookUrl)) {
+            return;
+        }
+
+        try {
+            Http::timeout(5)->post($webhookUrl, [
+                'booking_reference' => $booking->booking_reference,
+                'passenger_name'    => $booking->passenger_name,
+                'flight_number'     => $booking->flight->flight_number ?? 'N/A',
+                'route'             => ($booking->flight->origin ?? '') . ' -> ' . ($booking->flight->destination ?? ''),
+                'seat_numbers'      => $booking->seat_numbers,
+                'payment_method'    => $booking->payment_method,
+                'promo_code'        => $booking->promo_code ?? 'None',
+                'discount_amount'   => (float) ($booking->discount_amount ?? 0),
+                'status'            => strtoupper($booking->status),
+                'booking_date'      => now()->toDateTimeString(),
+                'total_price'       => (float) $booking->total_price,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Google Sheet sync failed: ' . $e->getMessage());
+        }
     }
 }
