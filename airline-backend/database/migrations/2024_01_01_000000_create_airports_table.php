@@ -9,16 +9,18 @@ return new class extends Migration
     /**
      * Run the migrations.
      */
-   public function up(): void
+    public function up(): void
     {
-        Schema::create('airports', function (Blueprint $table) {
-            $table->id();
-            $table->string('name');
-            $table->string('code')->unique();
-            $table->string('city');
-            $table->string('country')->default('Bangladesh');
-            $table->timestamps();
-        });
+        if (!Schema::hasTable('airports')) {
+            Schema::create('airports', function (Blueprint $table) {
+                $table->id();
+                $table->string('name');
+                $table->string('code')->unique();
+                $table->string('city');
+                $table->string('country')->default('Bangladesh');
+                $table->timestamps();
+            });
+        }
     }
 
     /**
