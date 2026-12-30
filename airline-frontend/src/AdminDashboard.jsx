@@ -8,7 +8,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
   const isLight = theme === 'light';
 
   // Live Google Sheet URL (replace with your actual Google Sheet link)
-  const LIVE_GOOGLE_SHEET_URL = 'https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/edit';
+  const LIVE_GOOGLE_SHEET_URL = 'https://docs.google.com/spreadsheets/d/1v_QkBxuA8CNDYAZ0O0eNdatTo58Il3PRysQdOMhirDs/edit?gid=0#gid=0';
 
   // Active Sidebar Segment
   const [activeSegment, setActiveSegment] = useState('overview');
