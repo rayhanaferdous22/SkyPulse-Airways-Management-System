@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import api from './api';
 import FlightCrewPanel from './FlightCrewPanel';
+import * as XLSX from 'xlsx';
 
 export default function AdminDashboard({ user, theme = 'dark' }) {
   const isLight = theme === 'light';
