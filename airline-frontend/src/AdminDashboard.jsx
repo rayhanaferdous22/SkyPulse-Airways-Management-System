@@ -7,6 +7,9 @@ import * as XLSX from 'xlsx';
 export default function AdminDashboard({ user, theme = 'dark' }) {
   const isLight = theme === 'light';
 
+  // Live Google Sheet URL (replace with your actual Google Sheet link)
+  const LIVE_GOOGLE_SHEET_URL = 'https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/edit';
+
   // Active Sidebar Segment
   const [activeSegment, setActiveSegment] = useState('overview');
 
@@ -359,7 +362,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     printWindow.document.close();
   };
 
-  // STRUCTURED SPREADSHEET EXPORT HELPERS (EXCEL .XLS & CSV)
+  // STRUCTURED SPREADSHEET EXPORT HELPERS (REAL .XLSX & CSV)
   const downloadFile = (content, filename, mimeType) => {
     const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
@@ -372,56 +375,37 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     URL.revokeObjectURL(url);
   };
 
-  const generateFormattedExcelHTML = (title, subtitle, headers, rows, summaryRows = []) => {
-    return `
-      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
-      <head><meta charset="utf-8" /></head>
-      <body>
-        <table border="1" style="border-collapse: collapse; font-family: Arial, sans-serif; font-size: 12px;">
-          <tr>
-            <th colspan="${headers.length}" style="background-color: #0c4a6e; color: #ffffff; font-size: 16px; padding: 10px; text-align: left;">
-              SKYPULSE AIRWAYS — ${title}
-            </th>
-          </tr>
-          <tr>
-            <td colspan="${headers.length}" style="background-color: #f1f5f9; color: #334155; padding: 6px 10px;">
-              ${subtitle} | Generated on: ${new Date().toLocaleString()}
-            </td>
-          </tr>
-          <tr>
-            ${headers.map((h) => `<th style="background-color: #0284c7; color: #ffffff; padding: 8px; text-align: left;">${h}</th>`).join('')}
-          </tr>
-          ${rows
-            .map(
-              (r) =>
-                `<tr>${r
-                  .map((cell) => `<td style="padding: 6px 8px; border: 1px solid #cbd5e1;">${cell}</td>`)
-                  .join('')}</tr>`
-            )
-            .join('')}
-          ${summaryRows
-            .map(
-              (sr) =>
-                `<tr>${sr
-                  .map(
-                    (cell, idx) =>
-                      `<td style="padding: 8px; font-weight: bold; background-color: #e2e8f0; border: 1px solid #94a3b8; ${
-                        idx === sr.length - 1 ? 'color: #065f46;' : ''
-                      }">${cell}</td>`
-                  )
-                  .join('')}</tr>`
-            )
-            .join('')}
-        </table>
-      </body>
-      </html>
-    `;
+  const exportToXlsx = (sheetName, headers, rows, summaryRows, filename) => {
+    const aoa = [headers, ...rows];
+    if (summaryRows.length > 0) {
+      aoa.push([]);
+      aoa.push(...summaryRows);
+    }
+
+    const worksheet = XLSX.utils.aoa_to_sheet(aoa);
+    // Auto-size columns for clean viewing in Excel
+    worksheet['!cols'] = headers.map((h) => ({ wch: Math.max(String(h).length + 6, 16) }));
+
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
+    XLSX.writeFile(workbook, filename);
   };
 
   // SALES REPORT EXPORT
   const handleExportSalesReport = (format = 'excel') => {
     const dateStamp = new Date().toISOString().slice(0, 10);
-    const headers = ['PNR Reference', 'Passenger Name', 'Flight No', 'Route', 'Seats', 'Payment Method', 'Promo / Discount', 'Status', 'Booking Date', 'Amount (BDT)'];
+    const headers = [
+      'PNR Reference',
+      'Passenger Name',
+      'Flight No',
+      'Route',
+      'Seats',
+      'Payment Method',
+      'Promo / Discount',
+      'Status',
+      'Booking Date',
+      'Amount (BDT)',
+    ];
 
     const rows = filteredReportBookings.map((b) => [
       b.booking_reference || 'N/A',
@@ -433,24 +417,17 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
       b.promo_code ? `${b.promo_code} (-${Number(b.discount_amount || 0)})` : 'None',
       (b.status || 'confirmed').toUpperCase(),
       b.created_at ? new Date(b.created_at).toLocaleDateString() : 'N/A',
-      Number(b.total_price || 0).toFixed(2),
+      Number(b.total_price || 0),
     ]);
 
     const summaryRows = [
-      ['', '', '', '', '', '', '', '', 'FILTERED REPORT TOTAL (BDT)', `BDT ${filteredReportTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}`],
-      ['', '', '', '', '', '', '', '', 'OVERALL CONFIRMED REVENUE (BDT)', `BDT ${netConfirmedRevenue.toLocaleString('en-US', { minimumFractionDigits: 2 })}`],
+      ['', '', '', '', '', '', '', '', 'FILTERED REPORT TOTAL (BDT)', Number(filteredReportTotal.toFixed(2))],
+      ['', '', '', '', '', '', '', '', 'OVERALL CONFIRMED REVENUE (BDT)', Number(netConfirmedRevenue.toFixed(2))],
     ];
 
     if (format === 'excel') {
-      const html = generateFormattedExcelHTML(
-        'ENTERPRISE SALES & REVENUE REPORT',
-        `Filtered Records: ${filteredReportBookings.length} | Status: ${reportPaymentStatus.toUpperCase()}`,
-        headers,
-        rows,
-        summaryRows
-      );
-      downloadFile(html, `SkyPulse_Sales_Report_${dateStamp}.xls`, 'application/vnd.ms-excel');
-      showToast('success', 'Formatted Excel Sales Report downloaded.');
+      exportToXlsx('Sales Report', headers, rows, summaryRows, `SkyPulse_Sales_Report_${dateStamp}.xlsx`);
+      showToast('success', 'Real Excel (.xlsx) Sales Report downloaded.');
     } else {
       const csvLines = [
         `"SKYPULSE AIRWAYS - SALES REPORT (${dateStamp})"`,
@@ -467,7 +444,17 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
   // FLIGHT LIST EXPORT
   const handleExportFlightList = (format = 'excel') => {
     const dateStamp = new Date().toISOString().slice(0, 10);
-    const headers = ['Flight No', 'Airline', 'Origin', 'Destination', 'Departure Time', 'Available Seats', 'Economy (BDT)', 'Business (BDT)', 'First Class (BDT)'];
+    const headers = [
+      'Flight No',
+      'Airline',
+      'Origin',
+      'Destination',
+      'Departure Time',
+      'Available Seats',
+      'Economy (BDT)',
+      'Business (BDT)',
+      'First Class (BDT)',
+    ];
 
     const rows = filteredFlights.map((f) => {
       const eco = Number(f.price || 0);
@@ -479,10 +466,10 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
         f.origin || 'N/A',
         f.destination || 'N/A',
         f.departure_time ? new Date(f.departure_time).toLocaleString() : 'N/A',
-        f.available_seats ?? 24,
-        eco.toFixed(2),
-        bus.toFixed(2),
-        fst.toFixed(2),
+        Number(f.available_seats ?? 24),
+        eco,
+        bus,
+        fst,
       ];
     });
 
@@ -492,15 +479,8 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     ];
 
     if (format === 'excel') {
-      const html = generateFormattedExcelHTML(
-        'FLEET FLIGHT SCHEDULE & CLASS FARE LIST',
-        `Active Fleet Count: ${filteredFlights.length}`,
-        headers,
-        rows,
-        summaryRows
-      );
-      downloadFile(html, `SkyPulse_Flight_List_${dateStamp}.xls`, 'application/vnd.ms-excel');
-      showToast('success', 'Formatted Excel Flight List downloaded.');
+      exportToXlsx('Flight List', headers, rows, summaryRows, `SkyPulse_Flight_List_${dateStamp}.xlsx`);
+      showToast('success', 'Real Excel (.xlsx) Flight List downloaded.');
     } else {
       const csvLines = [
         `"SKYPULSE AIRWAYS - FLIGHT LIST (${dateStamp})"`,
@@ -521,7 +501,17 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     const selectedFlightObj = flights.find((f) => String(f.id) === String(manifestFlightFilter));
     const flightLabel = selectedFlightObj ? `${selectedFlightObj.flight_number}` : 'ALL_FLIGHTS';
 
-    const headers = ['SL', 'PNR Code', 'Passenger Full Name', 'Passport / NID', 'Phone', 'Flight No', 'Assigned Seat(s)', 'Payment Method', 'Paid Fare (BDT)'];
+    const headers = [
+      'SL',
+      'PNR Code',
+      'Passenger Full Name',
+      'Passport / NID',
+      'Phone',
+      'Flight No',
+      'Assigned Seat(s)',
+      'Payment Method',
+      'Paid Fare (BDT)',
+    ];
 
     const rows = manifestRowsData.map((b, idx) => [
       idx + 1,
@@ -532,24 +522,17 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
       b.flight?.flight_number || 'N/A',
       b.seat_numbers || 'Unassigned',
       b.payment_method || 'Card',
-      Number(b.total_price || 0).toFixed(2),
+      Number(b.total_price || 0),
     ]);
 
     const manifestTotal = manifestRowsData.reduce((sum, b) => sum + Number(b.total_price || 0), 0);
     const summaryRows = [
-      ['', '', '', '', '', '', 'CONFIRMED PASSENGERS', `${manifestRowsData.length} Pax`, `BDT ${manifestTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}`],
+      ['', '', '', '', '', '', 'CONFIRMED PASSENGERS', `${manifestRowsData.length} Pax`, Number(manifestTotal.toFixed(2))],
     ];
 
     if (format === 'excel') {
-      const html = generateFormattedExcelHTML(
-        `PASSENGER FLIGHT MANIFEST (${flightLabel})`,
-        `Confirmed Boarding List • Total Passengers: ${manifestRowsData.length}`,
-        headers,
-        rows,
-        summaryRows
-      );
-      downloadFile(html, `SkyPulse_Passenger_Manifest_${flightLabel}_${dateStamp}.xls`, 'application/vnd.ms-excel');
-      showToast('success', `Passenger Manifest (${flightLabel}) exported to Excel.`);
+      exportToXlsx('Passenger Manifest', headers, rows, summaryRows, `SkyPulse_Passenger_Manifest_${flightLabel}_${dateStamp}.xlsx`);
+      showToast('success', `Passenger Manifest (${flightLabel}) exported to .xlsx.`);
     } else {
       const csvLines = [
         `"SKYPULSE AIRWAYS - PASSENGER MANIFEST [${flightLabel}] (${dateStamp})"`,
@@ -1029,8 +1012,18 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
             {activeSegment === 'revenue' && (
               <>
+                <button
+                  type="button"
+                  onClick={() => window.open(LIVE_GOOGLE_SHEET_URL, '_blank', 'noopener,noreferrer')}
+                  style={{
+                    ...excelBtnStyle,
+                    background: 'linear-gradient(135deg, #16a34a 0%, #22c55e 100%)',
+                  }}
+                >
+                  🟢 Live Revenue Sheet
+                </button>
                 <button type="button" onClick={() => handleExportSalesReport('excel')} style={excelBtnStyle}>
-                  📊 Sales Report (Excel)
+                  📊 Sales Report (.xlsx)
                 </button>
                 <button type="button" onClick={() => handleExportSalesReport('csv')} style={csvBtnStyle}>
                   📄 Sales Report (CSV)
@@ -1044,7 +1037,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
             {activeSegment === 'flights' && (
               <>
                 <button type="button" onClick={() => handleExportFlightList('excel')} style={excelBtnStyle}>
-                  📊 Export Flight List (Excel)
+                  📊 Export Flight List (.xlsx)
                 </button>
                 <button type="button" onClick={() => handleExportFlightList('csv')} style={csvBtnStyle}>
                   📄 CSV
@@ -1058,7 +1051,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
             {activeSegment === 'bookings' && (
               <>
                 <button type="button" onClick={() => handleExportPassengerManifest('excel')} style={excelBtnStyle}>
-                  📋 Export Passenger Manifest (Excel)
+                  📋 Export Passenger Manifest (.xlsx)
                 </button>
                 <button type="button" onClick={() => handleExportPassengerManifest('csv')} style={csvBtnStyle}>
                   📄 CSV
