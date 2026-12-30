@@ -21,7 +21,12 @@ return new class extends Migration
     public function down(): void
     {
         Schema::table('flights', function (Blueprint $table) {
-            $table->dropColumn(['business_price', 'first_class_price']);
+            if (Schema::hasColumn('flights', 'business_price')) {
+                $table->dropColumn('business_price');
+            }
+            if (Schema::hasColumn('flights', 'first_class_price')) {
+                $table->dropColumn('first_class_price');
+            }
         });
     }
 };
