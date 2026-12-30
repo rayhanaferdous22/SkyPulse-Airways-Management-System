@@ -1,4 +1,4 @@
-﻿SET FOREIGN_KEY_CHECKS = 0;
+SET FOREIGN_KEY_CHECKS = 0;
 REPLACE INTO `airline_db`.`users` VALUES (6, 'SkyPulse Admin', 'admin@skypulse.com', NULL, NULL, NULL, NULL, NULL, 'Any', 'Standard', NULL, '$2y$12$e1DLOPxiRsUyJpVXJhWKKenA/FVOU2nCUj4hYSFp65CTSqLa0EAzi', NULL, 2, NULL, 1795958983, 1795958983);
 REPLACE INTO `airline_db`.`bookings` VALUES (9, 'SP-T8GHEX', 3, 26, 'Rayhana Ferdous', 'rayhana.cse221@gmail.com', '2E', '30kg Extra (+10kg)', 'SKYPULSE10', 4403.00, 39627.00, 'Card (ΓÇóΓÇóΓÇóΓÇó 1111)', 'TXN-N8GKFJUR', 'paid', 'confirmed', NULL, 1796013320, 1796013320);
 REPLACE INTO `airline_db`.`seats` VALUES (241, 45, '1A', 2, 1, NULL, 1796013555, 1796013555);
