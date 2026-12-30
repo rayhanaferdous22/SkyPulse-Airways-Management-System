@@ -7,11 +7,24 @@ use App\Models\Booking;
 use App\Models\Flight;
 use App\Models\Seat;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class AdminController extends Controller
 {
+    /**
+     * Helper: Parse datetime safely into MySQL format (Y-m-d H:i:s)
+     */
+    private function formatDateTime($value): string
+    {
+        try {
+            return Carbon::createFromFormat('d/m/Y h:iA', trim($value))->format('Y-m-d H:i:s');
+        } catch (\Exception $e) {
+            return Carbon::parse($value)->format('Y-m-d H:i:s');
+        }
+    }
+
     /**
      * 1. Executive Analytics & Financial Overview
      */
@@ -94,12 +107,29 @@ class AdminController extends Controller
             'airline'           => 'required|string|max:120',
             'origin'            => 'required|string|max:120',
             'destination'       => 'required|string|max:120',
-            'departure_time'    => 'required|date',
-            'arrival_time'      => 'required|date|after:departure_time',
+            'departure_time'    => 'required|string',
+            'arrival_time'      => 'required|string',
             'price'             => 'required|numeric|min:1',
             'business_price'    => 'nullable|numeric|min:1',
             'first_class_price' => 'nullable|numeric|min:1',
         ]);
+
+        try {
+            $departureTime = $this->formatDateTime($validated['departure_time']);
+            $arrivalTime = $this->formatDateTime($validated['arrival_time']);
+        } catch (\Exception $e) {
+            return response()->json([
+                'status'  => false,
+                'message' => 'Invalid date format for departure or arrival time.',
+            ], 422);
+        }
+
+        if (Carbon::parse($arrivalTime)->lte(Carbon::parse($departureTime))) {
+            return response()->json([
+                'status'  => false,
+                'message' => 'Arrival time must be after departure time.',
+            ], 422);
+        }
 
         $ecoPrice = (float) $validated['price'];
         $busPrice = isset($validated['business_price']) && $validated['business_price'] !== ''
@@ -109,14 +139,14 @@ class AdminController extends Controller
             ? (float) $validated['first_class_price']
             : round($ecoPrice * 2.4);
 
-        $flight = DB::transaction(function () use ($validated, $ecoPrice, $busPrice, $firstPrice) {
+        $flight = DB::transaction(function () use ($validated, $departureTime, $arrivalTime, $ecoPrice, $busPrice, $firstPrice) {
             $newFlight = Flight::create([
                 'flight_number'     => strtoupper(trim($validated['flight_number'])),
                 'airline'           => trim($validated['airline']),
                 'origin'            => trim($validated['origin']),
                 'destination'       => trim($validated['destination']),
-                'departure_time'    => $validated['departure_time'],
-                'arrival_time'      => $validated['arrival_time'],
+                'departure_time'    => $departureTime,
+                'arrival_time'      => $arrivalTime,
                 'price'             => $ecoPrice,
                 'business_price'    => $busPrice,
                 'first_class_price' => $firstPrice,
@@ -160,12 +190,29 @@ class AdminController extends Controller
             'airline'           => 'required|string|max:120',
             'origin'            => 'required|string|max:120',
             'destination'       => 'required|string|max:120',
-            'departure_time'    => 'required|date',
-            'arrival_time'      => 'required|date|after:departure_time',
+            'departure_time'    => 'required|string',
+            'arrival_time'      => 'required|string',
             'price'             => 'required|numeric|min:1',
             'business_price'    => 'nullable|numeric|min:1',
             'first_class_price' => 'nullable|numeric|min:1',
         ]);
+
+        try {
+            $departureTime = $this->formatDateTime($validated['departure_time']);
+            $arrivalTime = $this->formatDateTime($validated['arrival_time']);
+        } catch (\Exception $e) {
+            return response()->json([
+                'status'  => false,
+                'message' => 'Invalid date format for departure or arrival time.',
+            ], 422);
+        }
+
+        if (Carbon::parse($arrivalTime)->lte(Carbon::parse($departureTime))) {
+            return response()->json([
+                'status'  => false,
+                'message' => 'Arrival time must be after departure time.',
+            ], 422);
+        }
 
         $ecoPrice = (float) $validated['price'];
         $busPrice = isset($validated['business_price']) && $validated['business_price'] !== ''
@@ -180,8 +227,8 @@ class AdminController extends Controller
             'airline'           => trim($validated['airline']),
             'origin'            => trim($validated['origin']),
             'destination'       => trim($validated['destination']),
-            'departure_time'    => $validated['departure_time'],
-            'arrival_time'      => $validated['arrival_time'],
+            'departure_time'    => $departureTime,
+            'arrival_time'      => $arrivalTime,
             'price'             => $ecoPrice,
             'business_price'    => $busPrice,
             'first_class_price' => $firstPrice,
