@@ -107,4 +107,8 @@ class FlightController extends Controller
 
         return $createdFlights;
     }
+    public function getAirports()
+{
+    return response()->json(\App\Models\Airport::all());
+}
 }
