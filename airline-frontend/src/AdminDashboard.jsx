@@ -77,7 +77,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
   const [editingAirportId, setEditingAirportId] = useState(null);
   const [deleteConfirmAirport, setDeleteConfirmAirport] = useState(null);
 
-  // Promo Code Management States (ডাটাবেস থেকে লোড হবে, কোনো max_discount ক্যাপ নেই)
+  // Promo Code Management States
   const [promos, setPromos] = useState([]);
   const [editingPromoId, setEditingPromoId] = useState(null);
   const [promoForm, setPromoForm] = useState({
@@ -796,7 +796,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     }
   };
 
-  // Promo Code CRUD Handlers (Strictly Database-Driven, no max_discount cap)
+  // Promo Code CRUD Handlers
   const handleSavePromo = async (e) => {
     e.preventDefault();
     const payload = {
@@ -1929,36 +1929,107 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                               <td style={{ padding: '12px 8px', fontWeight: '700', color: !isPast && f.status !== 'cancelled' && seatsLeft <= 5 ? '#ef4444' : 'inherit' }}>
                                 {seatsLeft} / 24 {!isPast && f.status !== 'cancelled' && seatsLeft <= 5 ? '⚠️' : ''}
                               </td>
-                              <td style={{ padding: '12px 8px', textAlign: 'right' }}>
-                                <div style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                              <td style={{ padding: '12px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                <div
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '6px',
+                                    flexWrap: 'nowrap',
+                                    justifyContent: 'flex-end',
+                                  }}
+                                >
                                   <button
                                     type="button"
                                     onClick={() => openStatusModal(f)}
-                                    style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid rgba(245,158,11,0.55)', background: 'transparent', color: '#f59e0b', cursor: 'pointer', fontSize: '0.78rem', fontWeight: '700' }}
+                                    title="Update Status / Reschedule"
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                      padding: '6px 10px',
+                                      borderRadius: '8px',
+                                      border: isLight ? '1px solid #fcd34d' : '1px solid rgba(245,158,11,0.45)',
+                                      background: isLight ? '#fffbeb' : 'rgba(245,158,11,0.12)',
+                                      color: isLight ? '#b45309' : '#fbbf24',
+                                      cursor: 'pointer',
+                                      fontSize: '0.76rem',
+                                      fontWeight: '700',
+                                      whiteSpace: 'nowrap',
+                                      transition: 'all 0.15s ease',
+                                    }}
                                   >
-                                    ⏱️ Status
+                                    <span>⏱️</span> Status
                                   </button>
+
                                   <button
                                     type="button"
                                     onClick={() => openSeatMapPreview(f)}
-                                    style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid rgba(16,185,129,0.45)', background: 'transparent', color: '#10b981', cursor: 'pointer', fontSize: '0.78rem', fontWeight: '600' }}
+                                    title="View Cabin Seat Map"
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                      padding: '6px 10px',
+                                      borderRadius: '8px',
+                                      border: isLight ? '1px solid #a7f3d0' : '1px solid rgba(16,185,129,0.4)',
+                                      background: isLight ? '#ecfdf5' : 'rgba(16,185,129,0.12)',
+                                      color: isLight ? '#047857' : '#34d399',
+                                      cursor: 'pointer',
+                                      fontSize: '0.76rem',
+                                      fontWeight: '700',
+                                      whiteSpace: 'nowrap',
+                                      transition: 'all 0.15s ease',
+                                    }}
                                   >
-                                    💺 Seats
+                                    <span>💺</span> Seats
                                   </button>
+
                                   <button
                                     type="button"
                                     onClick={() => openEditFlightModal(f)}
-                                    style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid rgba(14,165,233,0.4)', background: 'transparent', color: '#0ea5e9', cursor: 'pointer', fontSize: '0.78rem', fontWeight: '600' }}
+                                    title="Edit Flight"
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                      padding: '6px 10px',
+                                      borderRadius: '8px',
+                                      border: isLight ? '1px solid #bae6fd' : '1px solid rgba(14,165,233,0.4)',
+                                      background: isLight ? '#f0f9ff' : 'rgba(14,165,233,0.12)',
+                                      color: isLight ? '#0369a1' : '#38bdf8',
+                                      cursor: 'pointer',
+                                      fontSize: '0.76rem',
+                                      fontWeight: '700',
+                                      whiteSpace: 'nowrap',
+                                      transition: 'all 0.15s ease',
+                                    }}
                                   >
-                                    ✏️ Edit
+                                    <span>✏️</span> Edit
                                   </button>
+
                                   <button
                                     type="button"
                                     disabled={deletingFlightId === f.id}
                                     onClick={() => setDeleteConfirmFlight(f)}
-                                    style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid rgba(244,63,94,0.4)', background: 'transparent', color: '#f43f5e', cursor: 'pointer', fontSize: '0.78rem', fontWeight: '600' }}
+                                    title="Delete Flight"
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px',
+                                      padding: '6px 10px',
+                                      borderRadius: '8px',
+                                      border: isLight ? '1px solid #fecdd3' : '1px solid rgba(244,63,94,0.4)',
+                                      background: isLight ? '#fff1f2' : 'rgba(244,63,94,0.12)',
+                                      color: isLight ? '#be123c' : '#fb7185',
+                                      cursor: deletingFlightId === f.id ? 'not-allowed' : 'pointer',
+                                      fontSize: '0.76rem',
+                                      fontWeight: '700',
+                                      whiteSpace: 'nowrap',
+                                      transition: 'all 0.15s ease',
+                                    }}
                                   >
-                                    {deletingFlightId === f.id ? '...' : '🗑️ Delete'}
+                                    <span>🗑️</span> {deletingFlightId === f.id ? '...' : 'Delete'}
                                   </button>
                                 </div>
                               </td>
