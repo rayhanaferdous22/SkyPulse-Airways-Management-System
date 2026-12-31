@@ -6,23 +6,20 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
-    public function up(): void
-    {
-        Schema::table('bookings', function (Blueprint $table) {
-            //
-        });
-    }
+   public function up(): void
+{
+    Schema::table('bookings', function (Blueprint $table) {
+        $table->string('cancel_reason')->nullable()->after('status');
+        $table->decimal('cancellation_fee', 10, 2)->default(0)->after('cancel_reason');
+        $table->decimal('refunded_amount', 10, 2)->default(0)->after('cancellation_fee');
+        $table->string('refund_reference')->nullable()->after('refunded_amount');
+    });
+}
 
-    /**
-     * Reverse the migrations.
-     */
-    public function down(): void
-    {
-        Schema::table('bookings', function (Blueprint $table) {
-            //
-        });
-    }
+public function down(): void
+{
+    Schema::table('bookings', function (Blueprint $table) {
+        $table->dropColumn(['cancel_reason', 'cancellation_fee', 'refunded_amount', 'refund_reference']);
+    });
+}
 };
