@@ -54,6 +54,16 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     available_seats: 24,
   });
 
+  // Flight Status / Delay / Reschedule / Cancel Protection Modal States
+  const [statusModalFlight, setStatusModalFlight] = useState(null);
+  const [statusSubmitting, setStatusSubmitting] = useState(false);
+  const [statusForm, setStatusForm] = useState({
+    status: 'delayed',
+    delay_reason: '',
+    departure_time: '',
+    arrival_time: '',
+  });
+
   // Read-Only Cabin Seat Map Preview Modal States
   const [seatMapFlight, setSeatMapFlight] = useState(null);
   const [seatMapData, setSeatMapData] = useState([]);
@@ -184,10 +194,11 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     [bookings]
   );
 
-  // Only show Low-Seat Alert for Upcoming flights
+  // Only show Low-Seat Alert for Upcoming non-cancelled flights
   const lowSeatFlights = useMemo(
     () =>
       flights.filter((f) => {
+        if ((f.status || 'on_time') === 'cancelled') return false;
         const depDate = new Date((f.departure_time || '').replace(' ', 'T'));
         const isUpcoming = isNaN(depDate.getTime()) || depDate >= todayStart;
         return isUpcoming && Number(f.available_seats ?? 24) <= 5;
@@ -200,7 +211,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     { id: 'overview', icon: '📊', label: 'Executive Overview', desc: 'High-level KPIs, system alerts & daily sales trend' },
     { id: 'revenue', icon: '💰', label: 'Revenue & Reports', desc: 'Date-range financial filters, refund approvals & exports' },
     { id: 'promos', icon: '🏷️', label: 'Promo & Discounts', desc: 'Create promo codes, set discount %, expiry & status' },
-    { id: 'flights', icon: '✈️', label: 'Flight Management', desc: 'Schedule, class pricing, seat map preview & fleet exports' },
+    { id: 'flights', icon: '✈️', label: 'Flight Management', desc: 'Schedule, delay, reschedule, cancel protection & fleet exports' },
     { id: 'crew', icon: '🧑‍✈️', label: 'Flight Crew Operations', desc: 'Assign Captains & Cabin Crew with schedule overlap checks' },
     { id: 'network', icon: '🌍', label: 'Airports & Routes', desc: 'Register, edit or delete airports and monitor active corridors' },
     { id: 'bookings', icon: '🎫', label: 'Booking Operations', desc: 'Track PNRs, passenger details, payment methods & manifests' },
@@ -296,6 +307,53 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     }
   };
 
+  // Flight Status / Delay / Reschedule Modal Handlers
+  const openStatusModal = (flight) => {
+    setStatusModalFlight(flight);
+    setStatusForm({
+      status: flight.status && flight.status !== 'on_time' ? flight.status : 'delayed',
+      delay_reason: flight.delay_reason || '',
+      departure_time: flight.departure_time ? flight.departure_time.replace(' ', 'T').slice(0, 16) : '',
+      arrival_time: flight.arrival_time ? flight.arrival_time.replace(' ', 'T').slice(0, 16) : '',
+    });
+  };
+
+  const handleUpdateFlightStatus = async (e) => {
+    e.preventDefault();
+    if (!statusModalFlight) return;
+
+    setStatusSubmitting(true);
+    try {
+      const res = await api.post(`/admin/flights/${statusModalFlight.id}/status`, statusForm);
+      showToast('success', res.data?.message || 'Flight status updated successfully.');
+      setStatusModalFlight(null);
+      await fetchAllData(false);
+    } catch (err) {
+      showToast('error', err.response?.data?.message || 'Failed to update flight status.');
+    } finally {
+      setStatusSubmitting(false);
+    }
+  };
+
+  const handleCancelFlightAndRefund = async () => {
+    if (!statusModalFlight) return;
+    const reason = statusForm.delay_reason.trim() || 'Operational cancellation by airline';
+
+    setStatusSubmitting(true);
+    try {
+      const res = await api.post(`/admin/flights/${statusModalFlight.id}/cancel-and-refund`, {
+        delay_reason: reason,
+      });
+      showToast('success', res.data?.message || 'Flight cancelled and all active bookings auto-refunded.');
+      setStatusModalFlight(null);
+      await fetchAllData(false);
+    } catch (err) {
+      showToast('error', err.response?.data?.message || 'Failed to cancel flight and refund bookings.');
+    } finally {
+      setStatusSubmitting(false);
+    }
+  };
+
   // Print E-Ticket & Payment Receipt (Admin Copy)
   const handlePrintAdminReceipt = (booking) => {
     const printWindow = window.open('', '_blank', 'width=820,height=900');
@@ -382,7 +440,6 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     }
 
     const worksheet = XLSX.utils.aoa_to_sheet(aoa);
-    // Auto-size columns for clean viewing in Excel
     worksheet['!cols'] = headers.map((h) => ({ wch: Math.max(String(h).length + 6, 16) }));
 
     const workbook = XLSX.utils.book_new();
@@ -449,6 +506,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
       'Origin',
       'Destination',
       'Departure Time',
+      'Status',
       'Available Seats',
       'Economy (BDT)',
       'Business (BDT)',
@@ -465,6 +523,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
         f.origin || 'N/A',
         f.destination || 'N/A',
         f.departure_time ? new Date(f.departure_time).toLocaleString() : 'N/A',
+        (f.status || 'on_time').toUpperCase(),
         Number(f.available_seats ?? 24),
         eco,
         bus,
@@ -474,7 +533,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
 
     const totalSeats = filteredFlights.reduce((sum, f) => sum + Number(f.available_seats ?? 24), 0);
     const summaryRows = [
-      ['', '', '', '', 'TOTAL SCHEDULED FLIGHTS', `${filteredFlights.length} Flights`, 'AVAILABLE SEATS', `${totalSeats} Seats`, ''],
+      ['', '', '', '', '', 'TOTAL SCHEDULED FLIGHTS', `${filteredFlights.length} Flights`, 'AVAILABLE SEATS', `${totalSeats} Seats`, ''],
     ];
 
     if (format === 'excel') {
@@ -486,7 +545,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
         headers.join(','),
         ...rows.map((r) => r.map((v) => `"${v}"`).join(',')),
         '',
-        `"","","","","TOTAL FLIGHTS: ${filteredFlights.length}","AVAILABLE SEATS: ${totalSeats}","","",""`,
+        `"","","","","","TOTAL FLIGHTS: ${filteredFlights.length}","AVAILABLE SEATS: ${totalSeats}","","",""`,
       ];
       downloadFile(csvLines.join('\n'), `SkyPulse_Flight_List_${dateStamp}.csv`, 'text/csv;charset=utf-8;');
       showToast('success', 'CSV Flight List downloaded.');
@@ -824,6 +883,20 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
       fetchAllData(false);
     } catch (err) {
       showToast('error', err.response?.data?.message || 'Failed to update user role.');
+    }
+  };
+
+  // Helper: Status badge colors for flights
+  const getFlightStatusBadge = (status) => {
+    switch (status) {
+      case 'delayed':
+        return { label: 'DELAYED', bg: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b' };
+      case 'rescheduled':
+        return { label: 'RESCHEDULED', bg: 'rgba(14, 165, 233, 0.2)', color: '#0ea5e9' };
+      case 'cancelled':
+        return { label: 'CANCELLED', bg: 'rgba(239, 68, 68, 0.2)', color: '#ef4444' };
+      default:
+        return { label: 'ON TIME', bg: 'rgba(16, 185, 129, 0.16)', color: '#10b981' };
     }
   };
 
@@ -1789,7 +1862,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem' }}>
                       <thead>
                         <tr style={{ textAlign: 'left', borderBottom: '1px solid rgba(148,163,184,0.25)' }}>
-                          <th style={{ padding: '12px 8px' }}>Flight</th>
+                          <th style={{ padding: '12px 8px' }}>Flight & Status</th>
                           <th style={{ padding: '12px 8px' }}>Airline</th>
                           <th style={{ padding: '12px 8px' }}>Route</th>
                           <th style={{ padding: '12px 8px' }}>Departure</th>
@@ -1806,22 +1879,45 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                           const seatsLeft = f.available_seats ?? 24;
                           const depDate = new Date((f.departure_time || '').replace(' ', 'T'));
                           const isPast = !isNaN(depDate.getTime()) && depDate < todayStart;
+                          const badge = getFlightStatusBadge(f.status || 'on_time');
+
                           return (
-                            <tr key={f.id} style={{ borderBottom: '1px solid rgba(148,163,184,0.12)', opacity: isPast ? 0.8 : 1 }}>
+                            <tr key={f.id} style={{ borderBottom: '1px solid rgba(148,163,184,0.12)', opacity: isPast || f.status === 'cancelled' ? 0.75 : 1 }}>
                               <td style={{ padding: '12px 8px', fontWeight: '700', color: isLight ? '#0284c7' : '#97feed' }}>
-                                {f.flight_number}
-                                {isPast && (
-                                  <span style={{ display: 'inline-block', marginLeft: '6px', padding: '1px 6px', borderRadius: '999px', fontSize: '0.68rem', background: 'rgba(100,116,139,0.25)', color: '#94a3b8' }}>
-                                    DEPARTED
+                                <div>{f.flight_number}</div>
+                                <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginTop: '4px' }}>
+                                  <span
+                                    title={f.delay_reason || ''}
+                                    style={{
+                                      display: 'inline-block',
+                                      padding: '2px 7px',
+                                      borderRadius: '999px',
+                                      fontSize: '0.66rem',
+                                      fontWeight: '800',
+                                      background: badge.bg,
+                                      color: badge.color,
+                                    }}
+                                  >
+                                    {badge.label}
                                   </span>
-                                )}
+                                  {isPast && (
+                                    <span style={{ display: 'inline-block', padding: '2px 6px', borderRadius: '999px', fontSize: '0.66rem', background: 'rgba(100,116,139,0.25)', color: '#94a3b8' }}>
+                                      DEPARTED
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td style={{ padding: '12px 8px' }}>{f.airline || 'SkyPulse Airways'}</td>
                               <td style={{ padding: '12px 8px' }}>
                                 {f.origin} &rarr; {f.destination}
                               </td>
-                              <td style={{ padding: '12px 8px' }}>
-                                {f.departure_time ? new Date(f.departure_time).toLocaleString() : 'N/A'}
+                              <td style={{ padding: '12px 8px', fontSize: '0.82rem' }}>
+                                <div>{f.departure_time ? new Date(f.departure_time).toLocaleString() : 'N/A'}</div>
+                                {f.original_departure_time && (f.status === 'delayed' || f.status === 'rescheduled') && (
+                                  <div style={{ fontSize: '0.72rem', opacity: 0.65, textDecoration: 'line-through' }}>
+                                    Was: {new Date(f.original_departure_time).toLocaleString()}
+                                  </div>
+                                )}
                               </td>
                               <td style={{ padding: '12px 8px', fontSize: '0.82rem' }}>
                                 <span style={{ fontWeight: '700', color: '#10b981' }}>৳{eco.toLocaleString()}</span>
@@ -1830,11 +1926,18 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                                 <span style={{ opacity: 0.6 }}> / </span>
                                 <span style={{ fontWeight: '600', color: '#a855f7' }}>৳{fst.toLocaleString()}</span>
                               </td>
-                              <td style={{ padding: '12px 8px', fontWeight: '700', color: !isPast && seatsLeft <= 5 ? '#ef4444' : 'inherit' }}>
-                                {seatsLeft} / 24 {!isPast && seatsLeft <= 5 ? '⚠️' : ''}
+                              <td style={{ padding: '12px 8px', fontWeight: '700', color: !isPast && f.status !== 'cancelled' && seatsLeft <= 5 ? '#ef4444' : 'inherit' }}>
+                                {seatsLeft} / 24 {!isPast && f.status !== 'cancelled' && seatsLeft <= 5 ? '⚠️' : ''}
                               </td>
                               <td style={{ padding: '12px 8px', textAlign: 'right' }}>
-                                <div style={{ display: 'inline-flex', gap: '6px' }}>
+                                <div style={{ display: 'inline-flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => openStatusModal(f)}
+                                    style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid rgba(245,158,11,0.55)', background: 'transparent', color: '#f59e0b', cursor: 'pointer', fontSize: '0.78rem', fontWeight: '700' }}
+                                  >
+                                    ⏱️ Status
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => openSeatMapPreview(f)}
@@ -2207,6 +2310,136 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
         )}
       </section>
 
+      {/* MODAL: FLIGHT STATUS, DELAY, RESCHEDULE & CANCEL PROTECTION */}
+      {statusModalFlight &&
+        createPortal(
+          <div
+            onClick={() => setStatusModalFlight(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(4, 12, 24, 0.78)',
+              backdropFilter: 'blur(6px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+              zIndex: 100004,
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                ...cardStyle,
+                width: '100%',
+                maxWidth: '500px',
+                background: isLight ? '#ffffff' : '#0b192c',
+                border: '1.5px solid #f59e0b',
+                color: isLight ? '#0f172a' : '#f8fafc',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                <h3 style={{ margin: 0 }}>⏱️ Flight Status — {statusModalFlight.flight_number}</h3>
+                <button type="button" onClick={() => setStatusModalFlight(null)} style={{ background: 'transparent', border: 'none', color: 'inherit', fontSize: '1.1rem', cursor: 'pointer' }}>✕</button>
+              </div>
+              <p style={{ fontSize: '0.82rem', opacity: 0.78, marginTop: 0 }}>
+                {statusModalFlight.origin} → {statusModalFlight.destination}
+              </p>
+
+              <form onSubmit={handleUpdateFlightStatus} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div>
+                  <label style={{ fontSize: '0.78rem', opacity: 0.8 }}>Update Status</label>
+                  <select
+                    value={statusForm.status}
+                    onChange={(e) => setStatusForm({ ...statusForm, status: e.target.value })}
+                    style={inputStyle}
+                  >
+                    <option value="on_time">🟢 On Time</option>
+                    <option value="delayed">🟡 Delayed (Keep tickets synced)</option>
+                    <option value="rescheduled">🔵 Rescheduled (New Date/Time)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '0.78rem', opacity: 0.8 }}>Reason / Note (Optional)</label>
+                  <input
+                    placeholder="e.g., Bad Weather, Technical Maintenance"
+                    value={statusForm.delay_reason}
+                    onChange={(e) => setStatusForm({ ...statusForm, delay_reason: e.target.value })}
+                    style={inputStyle}
+                  />
+                </div>
+
+                {(statusForm.status === 'delayed' || statusForm.status === 'rescheduled') && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                    <div>
+                      <label style={{ fontSize: '0.76rem', opacity: 0.8 }}>New Departure Time</label>
+                      <input
+                        type="datetime-local"
+                        required
+                        value={statusForm.departure_time}
+                        onChange={(e) => setStatusForm({ ...statusForm, departure_time: e.target.value })}
+                        style={inputStyle}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '0.76rem', opacity: 0.8 }}>New Arrival Time</label>
+                      <input
+                        type="datetime-local"
+                        required
+                        value={statusForm.arrival_time}
+                        onChange={(e) => setStatusForm({ ...statusForm, arrival_time: e.target.value })}
+                        style={inputStyle}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setStatusModalFlight(null)}
+                    style={{ padding: '9px 14px', borderRadius: '10px', border: '1px solid #64748b', background: 'transparent', color: 'inherit', cursor: 'pointer', fontWeight: '600' }}
+                  >
+                    Close
+                  </button>
+                  <button type="submit" disabled={statusSubmitting} style={primaryBtnStyle}>
+                    {statusSubmitting ? 'Saving...' : 'Save Status Update'}
+                  </button>
+                </div>
+              </form>
+
+              <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px dashed rgba(239,68,68,0.4)' }}>
+                <div style={{ fontSize: '0.78rem', fontWeight: '800', color: '#ef4444', marginBottom: '6px' }}>
+                  🚨 CANCEL PROTECTION (AUTO-REFUND)
+                </div>
+                <p style={{ fontSize: '0.78rem', opacity: 0.8, margin: '0 0 10px' }}>
+                  Cancels this flight, auto-refunds all active passenger bookings, and restores seat availability.
+                </p>
+                <button
+                  type="button"
+                  disabled={statusSubmitting}
+                  onClick={handleCancelFlightAndRefund}
+                  style={{
+                    width: '100%',
+                    padding: '10px 14px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    background: '#ef4444',
+                    color: '#fff',
+                    fontWeight: '800',
+                    cursor: 'pointer',
+                    fontSize: '0.84rem',
+                  }}
+                >
+                  {statusSubmitting ? 'Processing...' : 'Cancel Flight & Auto-Refund All'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
       {/* MODAL: BOOKING DETAILS & ADMIN E-TICKET PRINT */}
       {selectedBookingDetails &&
         createPortal(
@@ -2371,7 +2604,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
               <div style={{ fontSize: '2.2rem', marginBottom: '8px' }}>🗑️</div>
               <h3 style={{ margin: '0 0 8px', color: '#ef4444' }}>Delete Flight {deleteConfirmFlight.flight_number}?</h3>
               <p style={{ fontSize: '0.9rem', lineHeight: '1.5', opacity: 0.9, margin: '0 0 18px' }}>
-                Are you sure you want to permanently remove <strong>{deleteConfirmFlight.flight_number}</strong> ({deleteConfirmFlight.origin} &rarr; {deleteConfirmFlight.destination})? This will also update the User Dashboard immediately.
+                Are you sure you want to permanently remove <strong>{deleteConfirmFlight.flight_number}</strong> ({deleteConfirmFlight.origin} &rarr; {deleteConfirmFlight.destination})? Flights with active bookings are protected—use Status / Cancel & Auto-Refund instead.
               </p>
               <div style={{ display: 'flex', justifyContent: 'center', gap: '10px' }}>
                 <button
