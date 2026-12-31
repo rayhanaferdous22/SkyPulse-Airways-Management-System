@@ -154,6 +154,10 @@ Route::post('/admin/flights', [AdminController::class, 'storeFlight']);
 Route::put('/admin/flights/{id}', [AdminController::class, 'updateFlight']);
 Route::delete('/admin/flights/{id}', [AdminController::class, 'deleteFlight']);
 
+// Flight Status, Delay, Reschedule & Cancel Protection Routes
+Route::post('/admin/flights/{id}/status', [AdminController::class, 'updateFlightStatus']);
+Route::post('/admin/flights/{id}/cancel-and-refund', [AdminController::class, 'cancelFlightAndRefund']);
+
 // Admin Airport Management (Create, Update, Delete)
 Route::post('/admin/airports', function (Request $request) {
     $validated = $request->validate([
@@ -391,7 +395,7 @@ Route::get('/promos/active', function () {
               ->orWhereDate('expires_at', '>=', now()->toDateString());
         })
         ->orderBy('created_at', 'desc')
-        ->get(['id', 'code', 'type', 'value', 'max_discount', 'expires_at', 'created_at']);
+        ->get(['id', 'code', 'type', 'value', 'expires_at', 'created_at']);
 
     return response()->json([
         'status' => true,
