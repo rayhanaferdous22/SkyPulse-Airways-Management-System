@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\Booking;
 use App\Models\Flight;
+use App\Models\PromoCode;
 use App\Models\Seat;
 use App\Services\DynamicPricingService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -173,19 +175,29 @@ class BookingController extends Controller
             $baggageFee = (float) ($validated['baggage_fee'] ?? 0);
             $subTotal = $seatTotal + $baggageFee;
 
-            // Server-side Promo Code Verification
-            $promoCode = strtoupper(trim($validated['promo_code'] ?? ''));
+            // Server-side Database Promo Code Verification (no max_discount cap)
+            $inputPromo = strtoupper(trim($validated['promo_code'] ?? ''));
+            $promoCode = null;
             $discountAmount = 0;
 
-            if ($promoCode === 'SKYPULSE10') {
-                $discountAmount = round($subTotal * 0.10, 2);
-            } elseif ($promoCode === 'FLY500') {
-                $discountAmount = min(500, $subTotal);
-            } else {
-                $promoCode = null;
+            if ($inputPromo !== '') {
+                $promo = PromoCode::where('code', $inputPromo)->first();
+
+                if (
+                    $promo &&
+                    $promo->is_active &&
+                    (!$promo->expires_at || !Carbon::parse($promo->expires_at)->endOfDay()->isPast())
+                ) {
+                    $discount = $promo->type === 'percentage'
+                        ? ($subTotal * (float) $promo->value) / 100
+                        : (float) $promo->value;
+
+                    $discountAmount = round(min($discount, $subTotal), 2);
+                    $promoCode = $promo->code;
+                }
             }
 
-            $finalTotal = max(0, $subTotal - $discountAmount);
+            $finalTotal = max(0, round($subTotal - $discountAmount, 2));
             $transactionId = 'TXN-' . strtoupper(Str::random(8));
 
             $booking = Booking::create([
