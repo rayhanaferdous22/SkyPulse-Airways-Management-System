@@ -4,6 +4,7 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Http\Request;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\FlightController;
@@ -87,6 +88,41 @@ Route::delete('/users/{id}/avatar', function ($id) {
         'status'  => true,
         'message' => 'Profile photo removed.',
         'user'    => $user,
+    ]);
+});
+
+// Delete User Account Route
+Route::delete('/users/{id}', function (Request $request, $id) {
+    $user = User::find($id);
+
+    if (!$user) {
+        return response()->json([
+            'status'  => false,
+            'message' => 'User not found.',
+        ], 404);
+    }
+
+    // Frontend jodi password pathay, tahole verify koro
+    if ($request->filled('password') && !Hash::check($request->password, $user->password)) {
+        return response()->json([
+            'status'  => false,
+            'message' => 'Incorrect password.',
+        ], 422);
+    }
+
+    // Avatar file thakle storage theke delete koro
+    if (!empty($user->avatar) && Storage::disk('public')->exists($user->avatar)) {
+        Storage::disk('public')->delete($user->avatar);
+    }
+
+    // Foreign key error erate related bookings delete koro
+    DB::table('bookings')->where('user_id', $user->id)->delete();
+
+    $user->delete();
+
+    return response()->json([
+        'status'  => true,
+        'message' => 'Account deleted successfully.',
     ]);
 });
 
@@ -346,6 +382,7 @@ Route::delete('/admin/crews/assignments/{id}', function ($id) {
         'message' => 'Crew assignment removed.',
     ]);
 });
+
 // Active Promos for User Notifications
 Route::get('/promos/active', function () {
     $promos = \App\Models\PromoCode::where('is_active', true)
