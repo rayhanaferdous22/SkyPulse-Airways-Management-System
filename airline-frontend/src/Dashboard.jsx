@@ -97,7 +97,6 @@ function calculateRefundEstimate(booking) {
   const paid = Number(booking?.total_price || 0);
   const flightStatus = (booking?.flight?.status || 'on_time').toLowerCase();
 
-  // If airline delayed/rescheduled/cancelled the flight -> 100% free refund
   if (['delayed', 'rescheduled', 'cancelled'].includes(flightStatus)) {
     return {
       paid,
@@ -126,13 +125,21 @@ function calculateRefundEstimate(booking) {
   return { paid, feePercent: 50, feeAmount: fee, refundAmount: paid - fee, policyNote: 'Less than 24h before departure (50% cancellation fee).' };
 }
 
+// Helper: Resolve actual saved refund figures (fallback to total_price for legacy rows)
+function getActualRefundBreakdown(booking) {
+  const paid = Number(booking?.total_price || 0);
+  const fee = Number(booking?.cancellation_fee || 0);
+  const refundedRaw = Number(booking?.refunded_amount || 0);
+  const refunded = refundedRaw > 0 || fee > 0 ? refundedRaw : paid;
+  return { paid, fee, refunded };
+}
+
 // Helper: Check if a flight booking should show active delay/reschedule/cancel alert
 function isBookingAlertActive(booking) {
   if (!booking || booking.status === 'cancelled') return false;
   const st = (booking.flight?.status || '').toLowerCase();
   if (!['delayed', 'rescheduled', 'cancelled'].includes(st)) return false;
 
-  // Hide alert once the scheduled/rescheduled departure time has passed
   if (booking.flight?.departure_time) {
     const depTime = new Date(booking.flight.departure_time.replace(' ', 'T'));
     if (depTime < new Date()) return false;
@@ -363,12 +370,13 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
         list.forEach((b) => {
           const prevStatus = prevStatusMapRef.current[b.id];
           if (prevStatus === 'cancel_requested' && b.status === 'cancelled') {
+            const { fee, refunded } = getActualRefundBreakdown(b);
             const refundRef = b.refund_reference || `RFD-${b.booking_reference}`;
             const method = b.payment_method || 'original payment method';
             setStatusPopup({
               type: 'refunded',
               title: 'Refund Approved & Processed!',
-              message: `Your cancellation for PNR ${b.booking_reference} has been approved.\nRefund Ref: ${refundRef}\nAmount: ${formatPrice(b.total_price)} will be returned to ${method} (typically within 3–5 business days for cards, instant for MFS).`,
+              message: `Your cancellation for PNR ${b.booking_reference} has been approved.\nRefund Ref: ${refundRef}\nCancellation Fee: ${formatPrice(fee)}\nNet Refunded: ${formatPrice(refunded)}\nWill be returned to ${method} (typically within 3–5 business days for cards, instant for MFS).`,
             });
             fetchFlights({ origin, destination, date }, false);
           } else if (prevStatus === 'cancel_requested' && b.status === 'confirmed') {
@@ -422,7 +430,13 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     const issuedDate = booking.created_at
       ? new Date(booking.created_at).toLocaleString()
       : new Date().toLocaleString();
-    const paidAmount = formatPrice(booking.total_price);
+
+    const { paid, fee, refunded } = getActualRefundBreakdown(booking);
+    const paidAmount = formatPrice(paid);
+    const feeAmount = formatPrice(fee);
+    const refundedAmount = formatPrice(refunded);
+    const refundRef = booking.refund_reference || `RFD-${booking.booking_reference}`;
+
     const flightStatus = (booking.flight?.status || 'on_time').toLowerCase();
     const isReschedOrDelayed = ['delayed', 'rescheduled'].includes(flightStatus);
 
@@ -563,15 +577,39 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                 <td>Promo Discount (${booking.promo_code})</td>
                 <td style="text-align:right; color:#059669; font-weight:700;">- ${formatPrice(booking.discount_amount)}</td>
               </tr>` : ''}
+              ${isCancelled || isHolding ? `
               <tr>
-                <td>${isCancelled ? 'Total Refunded Amount' : 'Total Amount Paid'}</td>
-                <td style="text-align:right; color:${isCancelled ? '#dc2626' : '#059669'};">${paidAmount}</td>
+                <td>Original Paid Amount</td>
+                <td style="text-align:right; font-weight:700;">${paidAmount}</td>
               </tr>
+              <tr>
+                <td>Refund Reference ID</td>
+                <td style="text-align:right; font-family:monospace; font-weight:700; color:#0369a1;">${refundRef}</td>
+              </tr>
+              ${booking.cancel_reason ? `
+              <tr>
+                <td>Cancellation Reason</td>
+                <td style="text-align:right; font-weight:600;">${booking.cancel_reason}</td>
+              </tr>` : ''}
+              <tr>
+                <td>Cancellation Fee Deducted</td>
+                <td style="text-align:right; color:${fee > 0 ? '#dc2626' : '#059669'}; font-weight:700;">${fee > 0 ? `- ${feeAmount}` : '৳0 (Waived)'}</td>
+              </tr>
+              <tr>
+                <td>${isCancelled ? 'Total Refunded Amount' : 'Estimated Net Refund'}</td>
+                <td style="text-align:right; color:#059669;">${refundedAmount}</td>
+              </tr>` : `
+              <tr>
+                <td>Total Amount Paid</td>
+                <td style="text-align:right; color:#059669;">${paidAmount}</td>
+              </tr>`}
             </table>
           </div>
 
           <div class="footer">
-            Present this E-Ticket & QR Code with your Passport / NID (${booking.passport_nid || 'Photo ID'}) at check-in at least 2 hours prior to departure.
+            ${isCancelled
+              ? `This ticket has been cancelled and refunded under reference <strong>${refundRef}</strong>. Card refunds typically take 3–5 business days; MFS refunds are usually instant.`
+              : `Present this E-Ticket & QR Code with your Passport / NID (${booking.passport_nid || 'Photo ID'}) at check-in at least 2 hours prior to departure.`}
           </div>
         </div>
       </body>
@@ -869,24 +907,25 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const confirmCancelRequest = async () => {
     if (!cancelConfirmBooking) return;
     const target = cancelConfirmBooking;
-    const estimate = calculateRefundEstimate(target);
     setCancellingId(target.id);
 
     try {
       const res = await api.post(`/bookings/${target.id}/cancel`, {
         user_id: user.id,
         reason: cancelReason,
-        estimated_refund: estimate.refundAmount,
-        cancellation_fee: estimate.feeAmount,
       });
 
       if (res.data.status) {
+        const feeAmt = res.data.cancellation_fee ?? 0;
+        const refundAmt = res.data.refunded_amount ?? target.total_price;
+        const refId = res.data.refund_reference ?? `RFD-${target.booking_reference}`;
+
         prevStatusMapRef.current[target.id] = 'cancel_requested';
         setCancelConfirmBooking(null);
         setStatusPopup({
           type: 'holding',
           title: 'Cancellation Request Sent (Holding State)',
-          message: `Your request for PNR ${target.booking_reference} has been sent to Admin.\nReason: ${cancelReason}\nEstimated Refund: ${formatPrice(estimate.refundAmount)} (Fee: ${formatPrice(estimate.feeAmount)})\nYour ticket is currently in a Holding State until Admin approves the refund.`,
+          message: `Your request for PNR ${target.booking_reference} has been sent to Admin.\nRefund Ref: ${refId}\nReason: ${cancelReason}\nCancellation Fee: ${formatPrice(feeAmt)}\nEstimated Net Refund: ${formatPrice(refundAmt)}\nYour ticket is currently in a Holding State until Admin approves the refund.`,
         });
         fetchUserBookings(false);
       }
@@ -944,8 +983,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     .slice(0, 2);
 
   const holdingCount = myBookings.filter((b) => b.status === 'cancel_requested').length;
-
-  // Only show active alerts for flights that have NOT departed yet
   const affectedFlightBookings = myBookings.filter((b) => isBookingAlertActive(b));
 
   const promoStorageKey = user?.id ? `used_promos_user_${user.id}` : 'used_promos_guest';
@@ -1708,6 +1745,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
               {myBookings.map((booking) => {
                 const isHolding = booking.status === 'cancel_requested';
                 const isCancelled = booking.status === 'cancelled';
+                const { fee, refunded } = getActualRefundBreakdown(booking);
                 const flightStatus = (booking.flight?.status || 'on_time').toLowerCase();
                 const statusMeta = getFlightStatusMeta(flightStatus);
                 const isFlightAffected = ['delayed', 'rescheduled', 'cancelled'].includes(flightStatus);
@@ -1788,6 +1826,14 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                         </strong>
                       </div>
 
+                      {isCancelled && (
+                        <div style={{ fontSize: '0.78rem', color: palette.textSecondary, marginTop: '5px' }}>
+                          Refund Ref: <strong style={{ fontFamily: 'monospace', color: palette.headingAccent }}>{booking.refund_reference || `RFD-${booking.booking_reference}`}</strong>
+                          {' • '}Fee: <strong style={{ color: fee > 0 ? '#ef4444' : '#10b981' }}>{fee > 0 ? formatPrice(fee) : '৳0'}</strong>
+                          {' • '}Refunded: <strong style={{ color: '#10b981' }}>{formatPrice(refunded)}</strong>
+                        </div>
+                      )}
+
                       {isFlightAffected && booking.flight?.delay_reason && (
                         <div style={{
                           marginTop: '6px',
@@ -1811,9 +1857,14 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                     </div>
 
                     <div style={{ flexShrink: 0, textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '8px' }}>
-                      <div style={{ fontSize: '1.25rem', fontWeight: '900', color: isCancelled ? '#ef4444' : palette.priceAccent }}>
-                        {formatPrice(booking.total_price)}
+                      <div style={{ fontSize: '1.25rem', fontWeight: '900', color: isCancelled ? '#10b981' : palette.priceAccent }}>
+                        {isCancelled ? formatPrice(refunded) : formatPrice(booking.total_price)}
                       </div>
+                      {isCancelled && fee > 0 && (
+                        <div style={{ fontSize: '0.72rem', color: '#ef4444', marginTop: '-6px' }}>
+                          (Fee: {formatPrice(fee)})
+                        </div>
+                      )}
 
                       <div style={{ display: 'flex', gap: '8px', flexWrap: 'nowrap' }}>
                         <button
