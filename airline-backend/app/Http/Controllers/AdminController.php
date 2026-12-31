@@ -151,6 +151,7 @@ class AdminController extends Controller
                 'business_price'    => $busPrice,
                 'first_class_price' => $firstPrice,
                 'available_seats'   => 24,
+                'status'            => 'on_time',
             ]);
 
             $cols = ['A', 'B', 'C', 'D', 'E', 'F'];
@@ -242,7 +243,127 @@ class AdminController extends Controller
     }
 
     /**
-     * 5. Delete Flight Safely (Cleans child seats & bookings first to avoid Foreign Key constraint errors)
+     * 4B. Update Flight Status: Delay / Reschedule / On Time
+     */
+    public function updateFlightStatus(Request $request, $id)
+    {
+        $flight = Flight::find($id);
+        if (!$flight) {
+            return response()->json(['status' => false, 'message' => 'Flight not found.'], 404);
+        }
+
+        $validated = $request->validate([
+            'status'         => 'required|in:on_time,delayed,rescheduled,cancelled',
+            'delay_reason'   => 'nullable|string|max:255',
+            'departure_time' => 'nullable|string',
+            'arrival_time'   => 'nullable|string',
+        ]);
+
+        $newStatus = $validated['status'];
+        $updateData = [
+            'status'       => $newStatus,
+            'delay_reason' => $validated['delay_reason'] ?? null,
+        ];
+
+        // If delaying or rescheduling, save original times once and apply new schedule
+        if (in_array($newStatus, ['delayed', 'rescheduled']) && !empty($validated['departure_time']) && !empty($validated['arrival_time'])) {
+            try {
+                $newDep = $this->formatDateTime($validated['departure_time']);
+                $newArr = $this->formatDateTime($validated['arrival_time']);
+            } catch (\Exception $e) {
+                return response()->json([
+                    'status'  => false,
+                    'message' => 'Invalid date format for new departure or arrival time.',
+                ], 422);
+            }
+
+            if (Carbon::parse($newArr)->lte(Carbon::parse($newDep))) {
+                return response()->json([
+                    'status'  => false,
+                    'message' => 'New arrival time must be after new departure time.',
+                ], 422);
+            }
+
+            if (!$flight->original_departure_time) {
+                $updateData['original_departure_time'] = $flight->departure_time;
+                $updateData['original_arrival_time'] = $flight->arrival_time;
+            }
+
+            $updateData['departure_time'] = $newDep;
+            $updateData['arrival_time'] = $newArr;
+        }
+
+        if ($newStatus === 'on_time') {
+            $updateData['delay_reason'] = null;
+        }
+
+        $flight->update($updateData);
+
+        $affectedCount = Booking::where('flight_id', $flight->id)
+            ->whereIn('status', ['confirmed', 'cancel_requested'])
+            ->count();
+
+        return response()->json([
+            'status'            => true,
+            'message'           => "Flight {$flight->flight_number} marked as " . strtoupper(str_replace('_', ' ', $newStatus)) . ". {$affectedCount} booked ticket(s) synced automatically.",
+            'flight'            => $flight->fresh(),
+            'affected_bookings' => $affectedCount,
+        ]);
+    }
+
+    /**
+     * 4C. Cancel Flight & Auto-Refund All Active Bookings
+     */
+    public function cancelFlightAndRefund(Request $request, $id)
+    {
+        $flight = Flight::find($id);
+        if (!$flight) {
+            return response()->json(['status' => false, 'message' => 'Flight not found.'], 404);
+        }
+
+        $reason = trim((string) $request->input('delay_reason', 'Operational cancellation by airline'));
+
+        $refundedCount = 0;
+        $refundedTotal = 0.0;
+
+        DB::transaction(function () use ($flight, $reason, &$refundedCount, &$refundedTotal) {
+            $activeBookings = Booking::where('flight_id', $flight->id)
+                ->whereIn('status', ['confirmed', 'cancel_requested'])
+                ->get();
+
+            $refundedCount = $activeBookings->count();
+            $refundedTotal = (float) $activeBookings->sum('total_price');
+
+            foreach ($activeBookings as $booking) {
+                $booking->update([
+                    'status'         => 'cancelled',
+                    'payment_status' => 'refunded',
+                ]);
+            }
+
+            Seat::where('flight_id', $flight->id)->update([
+                'status'       => 'available',
+                'locked_until' => null,
+            ]);
+
+            $flight->update([
+                'status'          => 'cancelled',
+                'delay_reason'    => $reason,
+                'available_seats' => 24,
+            ]);
+        });
+
+        return response()->json([
+            'status'         => true,
+            'message'        => "Flight {$flight->flight_number} cancelled. {$refundedCount} booking(s) auto-refunded (৳" . number_format($refundedTotal) . ").",
+            'refunded_count' => $refundedCount,
+            'refunded_total' => $refundedTotal,
+            'flight'         => $flight->fresh(),
+        ]);
+    }
+
+    /**
+     * 5. Delete Flight Safely (Blocks direct delete if active bookings exist)
      */
     public function deleteFlight($id)
     {
@@ -252,6 +373,17 @@ class AdminController extends Controller
                 'status'  => false,
                 'message' => 'Flight not found or already deleted.',
             ], 404);
+        }
+
+        $activeBookings = Booking::where('flight_id', $flight->id)
+            ->whereIn('status', ['confirmed', 'cancel_requested'])
+            ->count();
+
+        if ($activeBookings > 0) {
+            return response()->json([
+                'status'  => false,
+                'message' => "Cannot delete {$flight->flight_number}: {$activeBookings} active booking(s) exist. Please Reschedule, Delay, or use 'Cancel & Auto-Refund' instead.",
+            ], 409);
         }
 
         $flightNumber = $flight->flight_number;
