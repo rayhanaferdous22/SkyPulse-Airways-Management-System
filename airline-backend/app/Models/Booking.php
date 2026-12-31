@@ -25,6 +25,10 @@ class Booking extends Model
         'payment_status',
         'status',
         'cancelled_at',
+        'cancel_reason',
+        'cancellation_fee',
+        'refunded_amount',
+        'refund_reference',
     ];
 
     protected $casts = [

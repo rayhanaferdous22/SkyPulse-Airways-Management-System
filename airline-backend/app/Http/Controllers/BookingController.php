@@ -234,14 +234,16 @@ class BookingController extends Controller
         });
     }
 
-    // Submit cancellation & refund request for Admin approval
+    // Submit cancellation & tiered refund request for Admin approval (server-side verified)
     public function cancelBooking(Request $request, $bookingId)
     {
         $validated = $request->validate([
             'user_id' => 'required|exists:users,id',
+            'reason'  => 'nullable|string|max:255',
         ]);
 
-        $booking = Booking::where('id', $bookingId)
+        $booking = Booking::with('flight')
+            ->where('id', $bookingId)
             ->where('user_id', $validated['user_id'])
             ->firstOrFail();
 
@@ -259,15 +261,49 @@ class BookingController extends Controller
             ], 400);
         }
 
+        // Server-side tiered refund policy calculation
+        $paidAmount = (float) $booking->total_price;
+        $flightStatus = strtolower($booking->flight->status ?? 'on_time');
+
+        if (in_array($flightStatus, ['delayed', 'rescheduled', 'cancelled'], true)) {
+            $feePercent = 0;
+        } else {
+            $hoursLeft = 72;
+            if (!empty($booking->flight->departure_time)) {
+                $departure = Carbon::parse($booking->flight->departure_time);
+                $hoursLeft = now()->diffInMinutes($departure, false) / 60;
+            }
+
+            if ($hoursLeft >= 48) {
+                $feePercent = 10;
+            } elseif ($hoursLeft >= 24) {
+                $feePercent = 25;
+            } else {
+                $feePercent = 50;
+            }
+        }
+
+        $cancellationFee = round(($paidAmount * $feePercent) / 100, 2);
+        $refundedAmount  = max(0, round($paidAmount - $cancellationFee, 2));
+        $refundReference = 'RFD-' . strtoupper(Str::random(6));
+
         $booking->update([
-            'status'         => 'cancel_requested',
-            'payment_status' => 'refund_pending',
+            'status'           => 'cancel_requested',
+            'payment_status'   => 'refund_pending',
+            'cancel_reason'    => $validated['reason'] ?? 'Not specified',
+            'cancellation_fee' => $cancellationFee,
+            'refunded_amount'  => $refundedAmount,
+            'refund_reference' => $refundReference,
         ]);
 
         return response()->json([
-            'status'  => true,
-            'message' => 'Cancellation & refund request submitted. Awaiting Admin approval.',
-            'booking' => $booking,
+            'status'           => true,
+            'message'          => 'Cancellation & refund request submitted. Awaiting Admin approval.',
+            'booking'          => $booking->fresh('flight'),
+            'fee_percent'      => $feePercent,
+            'cancellation_fee' => $cancellationFee,
+            'refunded_amount'  => $refundedAmount,
+            'refund_reference' => $refundReference,
         ]);
     }
 
