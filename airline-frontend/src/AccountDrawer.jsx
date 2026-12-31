@@ -176,23 +176,42 @@ export default function AccountDrawer({
       return;
     }
 
+    if (!deletePassword.trim()) {
+      setMessage({ type: 'error', text: 'Please enter your password to confirm.' });
+      return;
+    }
+
     setLoading(true);
     setMessage({ type: '', text: '' });
 
     try {
       const res = await api.delete(`/users/${user.id}`, {
+        params: { password: deletePassword },
         data: { password: deletePassword },
       });
 
-      if (res.data.status) {
-        alert('Your account has been permanently deleted.');
+      if (res.data?.status || res.status === 200) {
+        alert(res.data?.message || 'Your account has been permanently deleted.');
+        localStorage.removeItem('user');
+        localStorage.removeItem('token');
+        setDeletePassword('');
+        setConfirmDeleteCheck(false);
         onClose();
-        if (onAccountDeleted) onAccountDeleted();
+        if (onAccountDeleted) {
+          onAccountDeleted();
+        } else {
+          window.location.reload();
+        }
+      } else {
+        setMessage({
+          type: 'error',
+          text: res.data?.message || 'Could not delete account. Please try again.',
+        });
       }
     } catch (err) {
       setMessage({
         type: 'error',
-        text: err.response?.data?.message || 'Incorrect password. Account not deleted.',
+        text: err.response?.data?.message || 'Incorrect password or server error. Account not deleted.',
       });
     } finally {
       setLoading(false);
@@ -512,7 +531,7 @@ export default function AccountDrawer({
                     cursor: 'pointer',
                   }}
                 >
-                  Permanently Delete Account
+                  {loading ? 'Deleting...' : 'Permanently Delete Account'}
                 </button>
               </form>
             </div>
