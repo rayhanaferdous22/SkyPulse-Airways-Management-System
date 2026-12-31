@@ -4,6 +4,17 @@ import api from './api';
 import FlightCrewPanel from './FlightCrewPanel';
 import * as XLSX from 'xlsx';
 
+// Helper: Calculate exact paid, fee, net refunded & percentages for Admin views
+function getRefundBreakdown(booking) {
+  const paid = Number(booking?.total_price || 0);
+  const fee = Number(booking?.cancellation_fee || 0);
+  const refundedRaw = Number(booking?.refunded_amount || 0);
+  const refunded = refundedRaw > 0 || fee > 0 ? refundedRaw : paid;
+  const feePercent = paid > 0 ? Math.round((fee / paid) * 100) : 0;
+  const refundPercent = paid > 0 ? Math.round((refunded / paid) * 100) : 100;
+  return { paid, fee, refunded, feePercent, refundPercent };
+}
+
 export default function AdminDashboard({ user, theme = 'dark' }) {
   const isLight = theme === 'light';
 
@@ -224,6 +235,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
   const overviewData = analytics?.overview || {};
   const netConfirmedRevenue = Number(overviewData.total_revenue ?? 0);
   const totalRefundedAmount = Number(overviewData.total_refunded ?? 0);
+  const totalCancellationFees = Number(overviewData.total_cancellation_fees ?? 0);
   const confirmedCount = overviewData.confirmed_count ?? bookings.filter((b) => b.status === 'confirmed').length;
 
   // Filtered Financial Transactions for Revenue & Reports
@@ -365,6 +377,8 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     const isCancelled = booking.status === 'cancelled';
     const isHolding = booking.status === 'cancel_requested';
     const issuedDate = booking.created_at ? new Date(booking.created_at).toLocaleString() : new Date().toLocaleString();
+    const { paid, fee, refunded, feePercent, refundPercent } = getRefundBreakdown(booking);
+    const refundRef = booking.refund_reference || `RFD-${booking.booking_reference}`;
 
     printWindow.document.open();
     printWindow.document.write(`
@@ -409,7 +423,13 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
               <div><div class="lbl">Payment Method</div><div class="val">${booking.payment_method || 'Card'}</div></div>
               <div><div class="lbl">Transaction ID</div><div class="val" style="font-family:monospace;">${booking.transaction_id || 'TXN-VERIFIED'}</div></div>
               <div><div class="lbl">Promo Discount</div><div class="val">${booking.promo_code ? `${booking.promo_code} (-৳${Number(booking.discount_amount || 0).toLocaleString()})` : 'None'}</div></div>
-              <div><div class="lbl">Total Amount</div><div class="val" style="color:#059669; font-size:18px;">৳${Number(booking.total_price || 0).toLocaleString()}</div></div>
+              <div><div class="lbl">Original Paid Amount</div><div class="val" style="font-size:16px;">৳${paid.toLocaleString()}</div></div>
+              ${isCancelled || isHolding ? `
+                <div><div class="lbl">Refund Reference ID</div><div class="val" style="font-family:monospace; color:#0369a1;">${refundRef}</div></div>
+                <div><div class="lbl">Cancellation Reason</div><div class="val">${booking.cancel_reason || 'N/A'}</div></div>
+                <div><div class="lbl">Cancellation Fee (${feePercent}%)</div><div class="val" style="color:${fee > 0 ? '#dc2626' : '#059669'};">- ৳${fee.toLocaleString()}</div></div>
+                <div><div class="lbl">Net Refunded (${refundPercent}%)</div><div class="val" style="color:#059669; font-size:18px;">৳${refunded.toLocaleString()}</div></div>
+              ` : ''}
             </div>
           </div>
         </div>
@@ -447,7 +467,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     XLSX.writeFile(workbook, filename);
   };
 
-  // SALES REPORT EXPORT
+  // SALES REPORT EXPORT (With Refund Fee, Net Refund & % Breakdown)
   const handleExportSalesReport = (format = 'excel') => {
     const dateStamp = new Date().toISOString().slice(0, 10);
     const headers = [
@@ -460,25 +480,38 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
       'Promo / Discount',
       'Status',
       'Booking Date',
-      'Amount (BDT)',
+      'Paid Amount (BDT)',
+      'Cancel Fee (BDT)',
+      'Refunded (BDT)',
+      'Refund %',
+      'Refund Ref',
     ];
 
-    const rows = filteredReportBookings.map((b) => [
-      b.booking_reference || 'N/A',
-      b.passenger_name || b.user?.name || 'Passenger',
-      b.flight?.flight_number || 'N/A',
-      `${b.flight?.origin || 'DAC'} -> ${b.flight?.destination || 'DXB'}`,
-      b.seat_numbers || '-',
-      b.payment_method || 'Card',
-      b.promo_code ? `${b.promo_code} (-${Number(b.discount_amount || 0)})` : 'None',
-      (b.status || 'confirmed').toUpperCase(),
-      b.created_at ? new Date(b.created_at).toLocaleDateString() : 'N/A',
-      Number(b.total_price || 0),
-    ]);
+    const rows = filteredReportBookings.map((b) => {
+      const isRef = ['cancel_requested', 'cancelled'].includes(b.status);
+      const { paid, fee, refunded, refundPercent } = getRefundBreakdown(b);
+      return [
+        b.booking_reference || 'N/A',
+        b.passenger_name || b.user?.name || 'Passenger',
+        b.flight?.flight_number || 'N/A',
+        `${b.flight?.origin || 'DAC'} -> ${b.flight?.destination || 'DXB'}`,
+        b.seat_numbers || '-',
+        b.payment_method || 'Card',
+        b.promo_code ? `${b.promo_code} (-${Number(b.discount_amount || 0)})` : 'None',
+        (b.status || 'confirmed').toUpperCase(),
+        b.created_at ? new Date(b.created_at).toLocaleDateString() : 'N/A',
+        paid,
+        isRef ? fee : 0,
+        isRef ? refunded : 0,
+        isRef ? `${refundPercent}%` : '-',
+        isRef ? (b.refund_reference || `RFD-${b.booking_reference}`) : '-',
+      ];
+    });
 
     const summaryRows = [
-      ['', '', '', '', '', '', '', '', 'FILTERED REPORT TOTAL (BDT)', Number(filteredReportTotal.toFixed(2))],
-      ['', '', '', '', '', '', '', '', 'OVERALL CONFIRMED REVENUE (BDT)', Number(netConfirmedRevenue.toFixed(2))],
+      ['', '', '', '', '', '', '', '', 'FILTERED GROSS (BDT)', Number(filteredReportTotal.toFixed(2)), '', '', '', ''],
+      ['', '', '', '', '', '', '', '', 'OVERALL CONFIRMED REVENUE (BDT)', Number(netConfirmedRevenue.toFixed(2)), '', '', '', ''],
+      ['', '', '', '', '', '', '', '', 'TOTAL CANCELLATION FEES (BDT)', Number(totalCancellationFees.toFixed(2)), '', '', '', ''],
     ];
 
     if (format === 'excel') {
@@ -490,7 +523,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
         headers.join(','),
         ...rows.map((r) => r.map((v) => `"${v}"`).join(',')),
         '',
-        `"","","","","","","","","FILTERED REPORT TOTAL (BDT)","${filteredReportTotal.toFixed(2)}"`,
+        `"","","","","","","","","FILTERED GROSS (BDT)","${filteredReportTotal.toFixed(2)}"`,
       ];
       downloadFile(csvLines.join('\n'), `SkyPulse_Sales_Report_${dateStamp}.csv`, 'text/csv;charset=utf-8;');
       showToast('success', 'CSV Sales Report downloaded.');
@@ -1258,7 +1291,9 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                     <div style={{ fontSize: '1.75rem', fontWeight: '800', color: '#f43f5e', marginTop: '8px' }}>
                       ৳{totalRefundedAmount.toLocaleString()}
                     </div>
-                    <div style={{ fontSize: '0.78rem', opacity: 0.65, marginTop: '4px' }}>Approved ticket reimbursements</div>
+                    <div style={{ fontSize: '0.78rem', opacity: 0.75, marginTop: '4px' }}>
+                      Fees Earned: <strong style={{ color: '#f59e0b' }}>৳{totalCancellationFees.toLocaleString()}</strong>
+                    </div>
                   </div>
 
                   <div style={cardStyle}>
@@ -1333,8 +1368,8 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                             <th style={{ padding: '10px 6px' }}>PNR</th>
                             <th style={{ padding: '10px 6px' }}>Passenger</th>
                             <th style={{ padding: '10px 6px' }}>Flight & Seats</th>
-                            <th style={{ padding: '10px 6px' }}>Payment</th>
-                            <th style={{ padding: '10px 6px' }}>Amount</th>
+                            <th style={{ padding: '10px 6px' }}>Paid</th>
+                            <th style={{ padding: '10px 6px' }}>Refund Breakdown (%)</th>
                             <th style={{ padding: '10px 6px' }}>Status</th>
                             <th style={{ padding: '10px 6px', textAlign: 'right' }}>Admin Decision</th>
                           </tr>
@@ -1342,73 +1377,97 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                         <tbody>
                           {bookings
                             .filter((b) => ['cancel_requested', 'cancelled'].includes(b.status))
-                            .map((b) => (
-                              <tr key={b.id} style={{ borderBottom: '1px solid rgba(148,163,184,0.12)' }}>
-                                <td style={{ padding: '10px 6px', fontWeight: '700' }}>{b.booking_reference}</td>
-                                <td style={{ padding: '10px 6px' }}>{b.passenger_name || b.user?.name || 'Passenger'}</td>
-                                <td style={{ padding: '10px 6px' }}>
-                                  {b.flight?.flight_number || 'N/A'} ({b.seat_numbers})
-                                </td>
-                                <td style={{ padding: '10px 6px', fontSize: '0.8rem' }}>{b.payment_method || 'Card'}</td>
-                                <td style={{ padding: '10px 6px', fontWeight: '700', color: '#f43f5e' }}>
-                                  ৳{Number(b.total_price || 0).toLocaleString()}
-                                </td>
-                                <td style={{ padding: '10px 6px' }}>
-                                  <span
-                                    style={{
-                                      padding: '3px 10px',
-                                      borderRadius: '999px',
-                                      fontSize: '0.74rem',
-                                      fontWeight: '700',
-                                      background: b.status === 'cancel_requested' ? 'rgba(245,158,11,0.2)' : 'rgba(244,63,94,0.18)',
-                                      color: b.status === 'cancel_requested' ? '#f59e0b' : '#f43f5e',
-                                    }}
-                                  >
-                                    {b.status === 'cancel_requested' ? 'PENDING APPROVAL' : 'REFUNDED'}
-                                  </span>
-                                </td>
-                                <td style={{ padding: '10px 6px', textAlign: 'right' }}>
-                                  {b.status === 'cancel_requested' ? (
-                                    <div style={{ display: 'inline-flex', gap: '8px' }}>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleApproveRefund(b)}
-                                        style={{
-                                          padding: '6px 11px',
-                                          borderRadius: '8px',
-                                          border: 'none',
-                                          background: '#10b981',
-                                          color: '#fff',
-                                          fontWeight: '700',
-                                          fontSize: '0.78rem',
-                                          cursor: 'pointer',
-                                        }}
-                                      >
-                                        ✓ Approve & Restore Seats
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleRejectRefund(b)}
-                                        style={{
-                                          padding: '6px 11px',
-                                          borderRadius: '8px',
-                                          border: '1px solid rgba(244,63,94,0.45)',
-                                          background: 'transparent',
-                                          color: '#f43f5e',
-                                          fontWeight: '700',
-                                          fontSize: '0.78rem',
-                                          cursor: 'pointer',
-                                        }}
-                                      >
-                                        ✕ Reject
-                                      </button>
+                            .map((b) => {
+                              const { paid, fee, refunded, feePercent, refundPercent } = getRefundBreakdown(b);
+                              const refId = b.refund_reference || `RFD-${b.booking_reference}`;
+                              return (
+                                <tr key={b.id} style={{ borderBottom: '1px solid rgba(148,163,184,0.12)' }}>
+                                  <td style={{ padding: '10px 6px', fontWeight: '700' }}>
+                                    <div>{b.booking_reference}</div>
+                                    <div style={{ fontSize: '0.7rem', fontFamily: 'monospace', color: isLight ? '#0369a1' : '#38bdf8' }}>
+                                      {refId}
                                     </div>
-                                  ) : (
-                                    <span style={{ fontSize: '0.78rem', opacity: 0.65 }}>Processed & Seats Restored</span>
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
+                                  </td>
+                                  <td style={{ padding: '10px 6px' }}>
+                                    <div>{b.passenger_name || b.user?.name || 'Passenger'}</div>
+                                    <div style={{ fontSize: '0.74rem', opacity: 0.7 }}>{b.payment_method || 'Card'}</div>
+                                  </td>
+                                  <td style={{ padding: '10px 6px' }}>
+                                    {b.flight?.flight_number || 'N/A'} ({b.seat_numbers})
+                                  </td>
+                                  <td style={{ padding: '10px 6px', fontWeight: '700' }}>
+                                    ৳{paid.toLocaleString()}
+                                  </td>
+                                  <td style={{ padding: '10px 6px' }}>
+                                    <div style={{ fontWeight: '800', color: '#10b981' }}>
+                                      ৳{refunded.toLocaleString()} ({refundPercent}%)
+                                    </div>
+                                    <div style={{ fontSize: '0.74rem', color: fee > 0 ? '#f43f5e' : '#10b981', fontWeight: '600' }}>
+                                      Fee: {fee > 0 ? `৳${fee.toLocaleString()} (${feePercent}%)` : '৳0 (0% Waived)'}
+                                    </div>
+                                    {b.cancel_reason && (
+                                      <div style={{ fontSize: '0.72rem', opacity: 0.75, marginTop: '2px' }}>
+                                        Reason: {b.cancel_reason}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td style={{ padding: '10px 6px' }}>
+                                    <span
+                                      style={{
+                                        padding: '3px 10px',
+                                        borderRadius: '999px',
+                                        fontSize: '0.74rem',
+                                        fontWeight: '700',
+                                        background: b.status === 'cancel_requested' ? 'rgba(245,158,11,0.2)' : 'rgba(244,63,94,0.18)',
+                                        color: b.status === 'cancel_requested' ? '#f59e0b' : '#f43f5e',
+                                      }}
+                                    >
+                                      {b.status === 'cancel_requested' ? 'PENDING APPROVAL' : 'REFUNDED'}
+                                    </span>
+                                  </td>
+                                  <td style={{ padding: '10px 6px', textAlign: 'right' }}>
+                                    {b.status === 'cancel_requested' ? (
+                                      <div style={{ display: 'inline-flex', gap: '8px' }}>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleApproveRefund(b)}
+                                          style={{
+                                            padding: '6px 11px',
+                                            borderRadius: '8px',
+                                            border: 'none',
+                                            background: '#10b981',
+                                            color: '#fff',
+                                            fontWeight: '700',
+                                            fontSize: '0.78rem',
+                                            cursor: 'pointer',
+                                          }}
+                                        >
+                                          ✓ Approve & Restore Seats
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleRejectRefund(b)}
+                                          style={{
+                                            padding: '6px 11px',
+                                            borderRadius: '8px',
+                                            border: '1px solid rgba(244,63,94,0.45)',
+                                            background: 'transparent',
+                                            color: '#f43f5e',
+                                            fontWeight: '700',
+                                            fontSize: '0.78rem',
+                                            cursor: 'pointer',
+                                          }}
+                                        >
+                                          ✕ Reject
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <span style={{ fontSize: '0.78rem', opacity: 0.65 }}>Processed & Seats Restored</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
                         </tbody>
                       </table>
                     </div>
@@ -1488,49 +1547,58 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                         </tr>
                       </thead>
                       <tbody>
-                        {filteredReportBookings.map((b) => (
-                          <tr key={b.id} style={{ borderBottom: '1px solid rgba(148,163,184,0.12)' }}>
-                            <td style={{ padding: '10px 6px', fontWeight: '700' }}>{b.booking_reference}</td>
-                            <td style={{ padding: '10px 6px' }}>{b.passenger_name || b.user?.name || 'Passenger'}</td>
-                            <td style={{ padding: '10px 6px' }}>{b.flight?.flight_number || 'N/A'}</td>
-                            <td style={{ padding: '10px 6px', fontSize: '0.8rem' }}>{b.payment_method || 'Card'}</td>
-                            <td style={{ padding: '10px 6px', fontSize: '0.78rem', color: b.promo_code ? '#10b981' : 'inherit' }}>
-                              {b.promo_code ? `${b.promo_code} (-৳${Number(b.discount_amount || 0)})` : '—'}
-                            </td>
-                            <td style={{ padding: '10px 6px' }}>{b.created_at ? new Date(b.created_at).toLocaleDateString() : 'N/A'}</td>
-                            <td style={{ padding: '10px 6px' }}>
-                              <span
-                                style={{
-                                  padding: '3px 9px',
-                                  borderRadius: '999px',
-                                  fontSize: '0.73rem',
-                                  fontWeight: '700',
-                                  background:
-                                    b.status === 'cancelled'
-                                      ? 'rgba(244,63,94,0.18)'
-                                      : b.status === 'cancel_requested'
-                                      ? 'rgba(245,158,11,0.2)'
-                                      : 'rgba(16,185,129,0.18)',
-                                  color:
-                                    b.status === 'cancelled'
-                                      ? '#f43f5e'
-                                      : b.status === 'cancel_requested'
-                                      ? '#f59e0b'
-                                      : '#10b981',
-                                }}
-                              >
-                                {b.status === 'cancelled'
-                                  ? 'REFUNDED'
-                                  : b.status === 'cancel_requested'
-                                  ? 'REFUND PENDING'
-                                  : 'PAID'}
-                              </span>
-                            </td>
-                            <td style={{ padding: '10px 6px', textAlign: 'right', fontWeight: '700' }}>
-                              ৳{Number(b.total_price || 0).toLocaleString()}
-                            </td>
-                          </tr>
-                        ))}
+                        {filteredReportBookings.map((b) => {
+                          const isRef = ['cancel_requested', 'cancelled'].includes(b.status);
+                          const { paid, fee, refunded, refundPercent } = getRefundBreakdown(b);
+                          return (
+                            <tr key={b.id} style={{ borderBottom: '1px solid rgba(148,163,184,0.12)' }}>
+                              <td style={{ padding: '10px 6px', fontWeight: '700' }}>{b.booking_reference}</td>
+                              <td style={{ padding: '10px 6px' }}>{b.passenger_name || b.user?.name || 'Passenger'}</td>
+                              <td style={{ padding: '10px 6px' }}>{b.flight?.flight_number || 'N/A'}</td>
+                              <td style={{ padding: '10px 6px', fontSize: '0.8rem' }}>{b.payment_method || 'Card'}</td>
+                              <td style={{ padding: '10px 6px', fontSize: '0.78rem', color: b.promo_code ? '#10b981' : 'inherit' }}>
+                                {b.promo_code ? `${b.promo_code} (-৳${Number(b.discount_amount || 0)})` : '—'}
+                              </td>
+                              <td style={{ padding: '10px 6px' }}>{b.created_at ? new Date(b.created_at).toLocaleDateString() : 'N/A'}</td>
+                              <td style={{ padding: '10px 6px' }}>
+                                <span
+                                  style={{
+                                    padding: '3px 9px',
+                                    borderRadius: '999px',
+                                    fontSize: '0.73rem',
+                                    fontWeight: '700',
+                                    background:
+                                      b.status === 'cancelled'
+                                        ? 'rgba(244,63,94,0.18)'
+                                        : b.status === 'cancel_requested'
+                                        ? 'rgba(245,158,11,0.2)'
+                                        : 'rgba(16,185,129,0.18)',
+                                    color:
+                                      b.status === 'cancelled'
+                                        ? '#f43f5e'
+                                        : b.status === 'cancel_requested'
+                                        ? '#f59e0b'
+                                        : '#10b981',
+                                  }}
+                                >
+                                  {b.status === 'cancelled'
+                                    ? 'REFUNDED'
+                                    : b.status === 'cancel_requested'
+                                    ? 'REFUND PENDING'
+                                    : 'PAID'}
+                                </span>
+                              </td>
+                              <td style={{ padding: '10px 6px', textAlign: 'right', fontWeight: '700' }}>
+                                <div>৳{paid.toLocaleString()}</div>
+                                {isRef && (
+                                  <div style={{ fontSize: '0.72rem', color: '#f43f5e', fontWeight: '600' }}>
+                                    Ref: ৳{refunded.toLocaleString()} ({refundPercent}%) {fee > 0 ? `• Fee: ৳${fee.toLocaleString()}` : ''}
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -2512,8 +2580,10 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
         )}
 
       {/* MODAL: BOOKING DETAILS & ADMIN E-TICKET PRINT */}
-      {selectedBookingDetails &&
-        createPortal(
+      {selectedBookingDetails && (() => {
+        const isRef = ['cancel_requested', 'cancelled'].includes(selectedBookingDetails.status);
+        const { fee, refunded, feePercent, refundPercent } = getRefundBreakdown(selectedBookingDetails);
+        return createPortal(
           <div
             onClick={() => setSelectedBookingDetails(null)}
             style={{
@@ -2555,6 +2625,14 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                 <div><div style={{ opacity: 0.65, fontSize: '0.72rem' }}>PAYMENT METHOD</div><strong>{selectedBookingDetails.payment_method || 'Card'}</strong></div>
                 <div><div style={{ opacity: 0.65, fontSize: '0.72rem' }}>TRANSACTION ID</div><strong style={{ fontFamily: 'monospace' }}>{selectedBookingDetails.transaction_id || 'TXN-VERIFIED'}</strong></div>
                 <div><div style={{ opacity: 0.65, fontSize: '0.72rem' }}>PROMO / DISCOUNT</div><strong style={{ color: '#10b981' }}>{selectedBookingDetails.promo_code ? `${selectedBookingDetails.promo_code} (-৳${Number(selectedBookingDetails.discount_amount || 0)})` : 'None'}</strong></div>
+                {isRef && (
+                  <>
+                    <div><div style={{ opacity: 0.65, fontSize: '0.72rem' }}>REFUND REF ID</div><strong style={{ fontFamily: 'monospace', color: '#38bdf8' }}>{selectedBookingDetails.refund_reference || `RFD-${selectedBookingDetails.booking_reference}`}</strong></div>
+                    <div><div style={{ opacity: 0.65, fontSize: '0.72rem' }}>CANCEL REASON</div><strong>{selectedBookingDetails.cancel_reason || 'N/A'}</strong></div>
+                    <div><div style={{ opacity: 0.65, fontSize: '0.72rem' }}>CANCELLATION FEE ({feePercent}%)</div><strong style={{ color: '#f43f5e' }}>- ৳{fee.toLocaleString()}</strong></div>
+                    <div><div style={{ opacity: 0.65, fontSize: '0.72rem' }}>NET REFUND ({refundPercent}%)</div><strong style={{ color: '#10b981' }}>৳{refunded.toLocaleString()}</strong></div>
+                  </>
+                )}
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px dashed rgba(148,163,184,0.3)', paddingTop: '12px' }}>
@@ -2570,7 +2648,8 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
             </div>
           </div>,
           document.body
-        )}
+        );
+      })()}
 
       {/* MODAL: READ-ONLY CABIN SEAT MAP PREVIEW */}
       {seatMapFlight &&
@@ -2753,8 +2832,9 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
         )}
 
       {/* LIVE ADMIN POP-UP NOTIFICATION FOR NEW REFUND REQUEST */}
-      {liveRefundPopup &&
-        createPortal(
+      {liveRefundPopup && (() => {
+        const { paid, fee, refunded, feePercent, refundPercent } = getRefundBreakdown(liveRefundPopup);
+        return createPortal(
           <div
             onClick={() => setLiveRefundPopup(null)}
             style={{
@@ -2785,7 +2865,9 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
               <div style={{ fontSize: '2.4rem', marginBottom: '8px' }}>🔔</div>
               <h3 style={{ margin: '0 0 8px', color: '#f59e0b' }}>New Cancellation & Refund Request!</h3>
               <p style={{ fontSize: '0.9rem', lineHeight: '1.5', opacity: 0.9, margin: '0 0 18px' }}>
-                Passenger <strong>{liveRefundPopup.user?.name || liveRefundPopup.passenger_name}</strong> has requested a refund for <strong>PNR {liveRefundPopup.booking_reference}</strong> (Seats: <strong>{liveRefundPopup.seat_numbers}</strong> • Amount: <strong>৳{Number(liveRefundPopup.total_price || 0).toLocaleString()}</strong>).
+                Passenger <strong>{liveRefundPopup.user?.name || liveRefundPopup.passenger_name}</strong> has requested a refund for <strong>PNR {liveRefundPopup.booking_reference}</strong> (Seats: <strong>{liveRefundPopup.seat_numbers}</strong>).
+                <br />
+                Paid: <strong>৳{paid.toLocaleString()}</strong> • Fee ({feePercent}%): <strong style={{ color: '#f43f5e' }}>৳{fee.toLocaleString()}</strong> • Refund ({refundPercent}%): <strong style={{ color: '#10b981' }}>৳{refunded.toLocaleString()}</strong>
               </p>
               <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', flexWrap: 'wrap' }}>
                 <button
@@ -2813,7 +2895,8 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
             </div>
           </div>,
           document.body
-        )}
+        );
+      })()}
 
       {/* MODAL FOR ADD / EDIT FLIGHT WITH CLASS-WISE PRICING */}
       {flightModalOpen &&
