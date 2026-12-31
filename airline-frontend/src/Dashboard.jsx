@@ -133,6 +133,10 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const [copiedCode, setCopiedCode] = useState('');
   const [usedPromoCodes, setUsedPromoCodes] = useState([]);
 
+  // Flight Delay / Reschedule Live Alert States
+  const [flightAlertPopup, setFlightAlertPopup] = useState(null);
+  const [flightAlertMenuOpen, setFlightAlertMenuOpen] = useState(false);
+
   // Payment Gateway States
   const [paymentMethod, setPaymentMethod] = useState('Card');
   const [cardNumber, setCardNumber] = useState('');
@@ -179,6 +183,24 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const getEconomyPrice = (flight) =>
     Number(flight?.pricing?.dynamic_price ?? flight?.price ?? 0);
 
+  // Unique signature for a flight status update so the popup shows once per change
+  const getFlightAlertKey = (booking) => {
+    const f = booking.flight || {};
+    return `${booking.id}_${f.status || 'on_time'}_${f.departure_time || ''}_${f.delay_reason || ''}`;
+  };
+
+  const dismissFlightAlertPopup = (booking) => {
+    if (booking && user?.id) {
+      const storageKey = `seen_flight_alerts_user_${user.id}`;
+      const seenKeys = JSON.parse(localStorage.getItem(storageKey) || '[]');
+      const alertKey = getFlightAlertKey(booking);
+      if (!seenKeys.includes(alertKey)) {
+        localStorage.setItem(storageKey, JSON.stringify([...seenKeys, alertKey]));
+      }
+    }
+    setFlightAlertPopup(null);
+  };
+
   // Fetch Active Promos for Live Notifications
   const fetchActivePromos = async () => {
     try {
@@ -222,7 +244,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     if (!newPromoPopup) return;
     const timer = setTimeout(() => {
       handleDismissPromoPopup(newPromoPopup.id);
-    }, 10000); // 10 seconds
+    }, 10000);
 
     return () => clearTimeout(timer);
   }, [newPromoPopup]);
@@ -230,7 +252,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const handleCopyPromo = (code, promoIdToDismiss = null) => {
     navigator.clipboard.writeText(code);
     setCopiedCode(code);
-    setPromoInput(code); // Auto-fill promo input for quick checkout use
+    setPromoInput(code);
 
     if (promoIdToDismiss) {
       handleDismissPromoPopup(promoIdToDismiss);
@@ -322,6 +344,19 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
           prevStatusMapRef.current[b.id] = b.status;
         });
 
+        // Check for Delayed / Rescheduled / Cancelled flights on user's active bookings
+        const alertStorageKey = `seen_flight_alerts_user_${user.id}`;
+        const seenAlertKeys = JSON.parse(localStorage.getItem(alertStorageKey) || '[]');
+        const affectedBooking = list.find((b) => {
+          if (b.status === 'cancelled') return false;
+          const st = (b.flight?.status || '').toLowerCase();
+          return ['delayed', 'rescheduled', 'cancelled'].includes(st) && !seenAlertKeys.includes(getFlightAlertKey(b));
+        });
+
+        if (affectedBooking) {
+          setFlightAlertPopup(affectedBooking);
+        }
+
         const usedCodes = list
           .filter((b) => b.status !== 'cancelled' && b.promo_code)
           .map((b) => b.promo_code.toUpperCase());
@@ -353,8 +388,11 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
       ? new Date(booking.created_at).toLocaleString()
       : new Date().toLocaleString();
     const paidAmount = formatPrice(booking.total_price);
+    const flightStatus = (booking.flight?.status || 'on_time').toLowerCase();
+    const isReschedOrDelayed = ['delayed', 'rescheduled'].includes(flightStatus);
+
     const qrPayload = encodeURIComponent(
-      `SKYPULSE|PNR:${booking.booking_reference}|FLIGHT:${booking.flight?.flight_number}|SEATS:${booking.seat_numbers}|STATUS:${booking.status.toUpperCase()}`
+      `SKYPULSE|PNR:${booking.booking_reference}|FLIGHT:${booking.flight?.flight_number}|SEATS:${booking.seat_numbers}|STATUS:${booking.status.toUpperCase()}|DEP:${booking.flight?.departure_time}`
     );
     const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${qrPayload}`;
 
@@ -372,13 +410,14 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
           .pnr-box { text-align: right; }
           .pnr-label { font-size: 11px; text-transform: uppercase; color: #94a3b8; }
           .pnr-code { font-size: 20px; font-weight: 800; color: #ffffff; letter-spacing: 1.5px; }
-          .status-banner { padding: 10px 32px; font-size: 13px; font-weight: 700; display: flex; justify-content: space-between; background: ${isCancelled ? '#fee2e2' : isHolding ? '#fef3c7' : '#dcfce7'}; color: ${isCancelled ? '#991b1b' : isHolding ? '#92400e' : '#166534'}; border-bottom: 1px solid #cbd5e1; }
+          .status-banner { padding: 10px 32px; font-size: 13px; font-weight: 700; display: flex; justify-content: space-between; background: ${isCancelled ? '#fee2e2' : isHolding ? '#fef3c7' : isReschedOrDelayed ? '#e0f2fe' : '#dcfce7'}; color: ${isCancelled ? '#991b1b' : isHolding ? '#92400e' : isReschedOrDelayed ? '#075985' : '#166534'}; border-bottom: 1px solid #cbd5e1; }
           .section { padding: 22px 32px; border-bottom: 1px dashed #94a3b8; }
           .section:last-child { border-bottom: none; }
           .section-title { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #475569; font-weight: 700; margin-bottom: 12px; }
           .route-row { display: flex; justify-content: space-between; align-items: center; background: #f1f5f9; padding: 16px 20px; border-radius: 10px; border: 1px solid #cbd5e1; }
           .city { font-size: 19px; font-weight: 800; color: #0f172a; }
           .flight-meta { text-align: center; font-size: 13px; color: #0369a1; font-weight: 700; }
+          .notice-box { margin-top: 10px; padding: 8px 12px; border-radius: 8px; background: #fef3c7; border: 1px solid #f59e0b; color: #92400e; font-size: 12px; font-weight: 700; }
           .grid-qr { display: grid; grid-template-columns: 1fr auto; gap: 20px; align-items: center; }
           .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
           .info-item label { display: block; font-size: 11px; color: #475569; text-transform: uppercase; margin-bottom: 2px; }
@@ -411,7 +450,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
 
           <div class="status-banner">
             <span>TICKET STATUS: ${isHolding ? 'REFUND PENDING (HOLDING)' : booking.status.toUpperCase()}</span>
-            <span>FLIGHT STATUS: ${(booking.flight?.status || 'ON_TIME').toUpperCase()}</span>
+            <span>FLIGHT STATUS: ${flightStatus.toUpperCase()}</span>
           </div>
 
           <div class="section">
@@ -420,6 +459,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
               <div>
                 <div style="font-size:11px; color:#475569;">ORIGIN</div>
                 <div class="city">${booking.flight?.origin || 'N/A'}</div>
+                ${isReschedOrDelayed && booking.flight?.original_departure_time ? `<div style="font-size:11px; color:#64748b; text-decoration:line-through;">Prev: ${booking.flight.original_departure_time}</div>` : ''}
                 <div style="font-size:13px; margin-top:4px;">Dep: <strong>${booking.flight?.departure_time || ''}</strong></div>
               </div>
               <div class="flight-meta">
@@ -433,6 +473,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                 <div style="font-size:13px; margin-top:4px;">Arr: <strong>${booking.flight?.arrival_time || ''}</strong></div>
               </div>
             </div>
+            ${isReschedOrDelayed && booking.flight?.delay_reason ? `<div class="notice-box">⚠️ Schedule Update Notice: ${booking.flight.delay_reason}</div>` : ''}
           </div>
 
           <div class="section">
@@ -865,6 +906,13 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
 
   const holdingCount = myBookings.filter((b) => b.status === 'cancel_requested').length;
 
+  // Active bookings whose flights are delayed, rescheduled, or cancelled
+  const affectedFlightBookings = myBookings.filter((b) => {
+    if (b.status === 'cancelled') return false;
+    const st = (b.flight?.status || '').toLowerCase();
+    return ['delayed', 'rescheduled', 'cancelled'].includes(st);
+  });
+
   const promoStorageKey = user?.id ? `used_promos_user_${user.id}` : 'used_promos_guest';
   const localUsedPromos = JSON.parse(localStorage.getItem(promoStorageKey) || '[]');
   const allUsedPromos = Array.from(new Set([...usedPromoCodes, ...localUsedPromos]));
@@ -883,7 +931,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
 
   return (
     <div style={{ width: '100%', maxWidth: '1050px', margin: '0 auto', color: palette.textPrimary }}>
-      {/* Top Navigation Tabs, Offers Bell, Currency Switcher & Profile Avatar Pill */}
+      {/* Top Navigation Tabs, Flight Alerts, Offers Bell, Currency Switcher & Profile Avatar Pill */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
           <button
@@ -913,13 +961,168 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
           </button>
         </div>
 
-        {/* Right Controls: Offers Bell + Currency Selector + Profile Avatar Pill */}
+        {/* Right Controls: Flight Alerts + Offers Bell + Currency Selector + Profile Avatar Pill */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          {/* Flight Schedule Alert Bell */}
+          {affectedFlightBookings.length > 0 && (
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setFlightAlertMenuOpen((prev) => !prev);
+                  setPromoNotifOpen(false);
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '8px 14px',
+                  borderRadius: '10px',
+                  border: '1.5px solid #f59e0b',
+                  backgroundColor: isLight ? '#fef3c7' : 'rgba(245, 158, 11, 0.2)',
+                  color: isLight ? '#92400e' : '#fcd34d',
+                  fontWeight: '800',
+                  fontSize: '0.85rem',
+                  cursor: 'pointer',
+                }}
+              >
+                <span>⚠️ Alerts</span>
+                <span
+                  style={{
+                    background: '#f59e0b',
+                    color: '#ffffff',
+                    borderRadius: '999px',
+                    padding: '1px 7px',
+                    fontSize: '0.72rem',
+                    fontWeight: '800',
+                  }}
+                >
+                  {affectedFlightBookings.length}
+                </span>
+              </button>
+
+              {flightAlertMenuOpen && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    top: '48px',
+                    width: '340px',
+                    backgroundColor: palette.modalBg,
+                    color: palette.textPrimary,
+                    border: '1.5px solid #f59e0b',
+                    borderRadius: '14px',
+                    padding: '14px',
+                    zIndex: 9999,
+                    boxShadow: '0 16px 40px rgba(0, 0, 0, 0.45)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                    <span style={{ fontWeight: '800', fontSize: '0.9rem', color: '#f59e0b' }}>
+                      🚨 Flight Schedule Updates
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFlightAlertMenuOpen(false)}
+                      style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: '0.9rem' }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '280px', overflowY: 'auto' }}>
+                    {affectedFlightBookings.map((b) => {
+                      const stMeta = getFlightStatusMeta(b.flight?.status);
+                      return (
+                        <div
+                          key={b.id}
+                          style={{
+                            padding: '10px 12px',
+                            borderRadius: '10px',
+                            backgroundColor: palette.subPanelBg,
+                            border: stMeta.border,
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                            <strong style={{ fontSize: '0.84rem' }}>PNR: {b.booking_reference}</strong>
+                            <span style={{ fontSize: '0.68rem', fontWeight: '800', color: stMeta.color }}>
+                              {stMeta.icon} {stMeta.label}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '0.8rem', fontWeight: '700' }}>
+                            {b.flight?.origin} ➔ {b.flight?.destination} ({b.flight?.flight_number})
+                          </div>
+                          <div style={{ fontSize: '0.76rem', color: palette.textSecondary, marginTop: '3px' }}>
+                            {b.flight?.original_departure_time && (
+                              <span style={{ textDecoration: 'line-through', marginRight: '6px', opacity: 0.7 }}>
+                                {b.flight.original_departure_time}
+                              </span>
+                            )}
+                            <strong style={{ color: stMeta.color }}>{b.flight?.departure_time}</strong>
+                          </div>
+                          {b.flight?.delay_reason && (
+                            <div style={{ fontSize: '0.74rem', color: stMeta.color, marginTop: '3px', fontWeight: '600' }}>
+                              Reason: {b.flight.delay_reason}
+                            </div>
+                          )}
+                          <div style={{ display: 'flex', gap: '6px', marginTop: '8px' }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFlightAlertMenuOpen(false);
+                                handleDownloadReceipt(b);
+                              }}
+                              style={{
+                                flex: 1,
+                                padding: '6px 8px',
+                                borderRadius: '6px',
+                                border: 'none',
+                                background: '#0284c7',
+                                color: '#fff',
+                                fontSize: '0.74rem',
+                                fontWeight: '700',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              📄 View New E-Ticket
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFlightAlertMenuOpen(false);
+                                setActiveTab('bookings');
+                              }}
+                              style={{
+                                padding: '6px 10px',
+                                borderRadius: '6px',
+                                border: '1px solid #64748b',
+                                background: 'transparent',
+                                color: 'inherit',
+                                fontSize: '0.74rem',
+                                fontWeight: '700',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Open
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Promo Offers Notification Bell */}
           <div style={{ position: 'relative' }}>
             <button
               type="button"
-              onClick={() => setPromoNotifOpen((prev) => !prev)}
+              onClick={() => {
+                setPromoNotifOpen((prev) => !prev);
+                setFlightAlertMenuOpen(false);
+              }}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -1333,7 +1536,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                           {flight.flight_number}
                         </span>
 
-                        {/* Live Flight Status Badge */}
                         <span style={{
                           fontSize: '0.72rem',
                           padding: '2px 9px',
@@ -1521,7 +1723,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                           </span>
                         )}
 
-                        {/* Live Flight Status Badge on User Ticket */}
                         {isFlightAffected && (
                           <span style={{
                             padding: '4px 11px',
@@ -1629,6 +1830,140 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
           )}
         </div>
       )}
+
+      {/* LIVE FLIGHT DELAY / RESCHEDULE / CANCEL ALERT POP-UP */}
+      {flightAlertPopup && (() => {
+        const stMeta = getFlightStatusMeta(flightAlertPopup.flight?.status);
+        return createPortal(
+          <div
+            onClick={() => dismissFlightAlertPopup(flightAlertPopup)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(2, 6, 23, 0.8)',
+              backdropFilter: 'blur(6px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+              zIndex: 100002,
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: '100%',
+                maxWidth: '480px',
+                backgroundColor: palette.modalBg,
+                color: palette.textPrimary,
+                border: `2px solid ${stMeta.color}`,
+                borderRadius: '18px',
+                padding: '24px',
+                boxShadow: '0 25px 60px rgba(0,0,0,0.7)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                <span style={{
+                  padding: '4px 12px',
+                  borderRadius: '999px',
+                  backgroundColor: stMeta.bg,
+                  color: stMeta.color,
+                  border: stMeta.border,
+                  fontSize: '0.78rem',
+                  fontWeight: '800',
+                }}>
+                  {stMeta.icon} FLIGHT {stMeta.label} ALERT
+                </span>
+                <button
+                  type="button"
+                  onClick={() => dismissFlightAlertPopup(flightAlertPopup)}
+                  style={{ background: 'transparent', border: 'none', color: 'inherit', fontSize: '1.1rem', cursor: 'pointer' }}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <h3 style={{ margin: '0 0 6px', fontSize: '1.18rem' }}>
+                {flightAlertPopup.flight?.origin} ➔ {flightAlertPopup.flight?.destination}
+              </h3>
+              <div style={{ fontSize: '0.86rem', color: palette.textSecondary, marginBottom: '14px' }}>
+                PNR: <strong style={{ color: palette.headingAccent }}>{flightAlertPopup.booking_reference}</strong> • Flight: <strong>{flightAlertPopup.flight?.flight_number}</strong> • Seats: <strong>{flightAlertPopup.seat_numbers}</strong>
+              </div>
+
+              <div style={{
+                backgroundColor: palette.subPanelBg,
+                border: palette.subPanelBorder,
+                borderRadius: '12px',
+                padding: '14px',
+                marginBottom: '16px',
+                fontSize: '0.88rem',
+                lineHeight: '1.6',
+              }}>
+                {flightAlertPopup.flight?.original_departure_time && (
+                  <div style={{ color: '#94a3b8', textDecoration: 'line-through' }}>
+                    Previous Departure: {flightAlertPopup.flight.original_departure_time}
+                  </div>
+                )}
+                <div>
+                  New Departure:{' '}
+                  <strong style={{ color: stMeta.color }}>
+                    {flightAlertPopup.flight?.departure_time}
+                  </strong>
+                </div>
+                {flightAlertPopup.flight?.delay_reason && (
+                  <div style={{ marginTop: '6px', color: stMeta.color, fontWeight: '700' }}>
+                    ℹ️ Reason: {flightAlertPopup.flight.delay_reason}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = flightAlertPopup;
+                    dismissFlightAlertPopup(target);
+                    handleDownloadReceipt(target);
+                  }}
+                  style={{
+                    flex: 1,
+                    padding: '11px 14px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    background: 'linear-gradient(135deg, #0284c7, #0ea5e9)',
+                    color: '#ffffff',
+                    fontWeight: '800',
+                    fontSize: '0.88rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  📄 View New E-Ticket
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismissFlightAlertPopup(flightAlertPopup);
+                    setActiveTab('bookings');
+                  }}
+                  style={{
+                    padding: '11px 16px',
+                    borderRadius: '10px',
+                    border: `1px solid ${stMeta.color}`,
+                    background: 'transparent',
+                    color: stMeta.color,
+                    fontWeight: '700',
+                    fontSize: '0.86rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  My Tickets
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        );
+      })()}
 
       {/* LIVE NEW PROMO NOTIFICATION POP-UP */}
       {newPromoPopup &&
