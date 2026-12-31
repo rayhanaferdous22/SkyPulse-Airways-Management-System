@@ -10,6 +10,7 @@ use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class AdminController extends Controller
 {
@@ -31,7 +32,9 @@ class AdminController extends Controller
     public function analytics()
     {
         $totalRevenue = (float) Booking::where('status', 'confirmed')->sum('total_price');
-        $totalRefunded = (float) Booking::where('status', 'cancelled')->sum('total_price');
+        $totalRefunded = (float) Booking::where('status', 'cancelled')
+            ->sum(DB::raw('CASE WHEN refunded_amount > 0 OR cancellation_fee > 0 THEN refunded_amount ELSE total_price END'));
+        $totalCancellationFees = (float) Booking::where('status', 'cancelled')->sum('cancellation_fee');
         $confirmedCount = Booking::where('status', 'confirmed')->count();
         $pendingRefundCount = Booking::where('status', 'cancel_requested')->count();
 
@@ -72,12 +75,13 @@ class AdminController extends Controller
         return response()->json([
             'status' => true,
             'overview' => [
-                'total_revenue'        => $totalRevenue,
-                'total_refunded'       => $totalRefunded,
-                'confirmed_count'      => $confirmedCount,
-                'pending_refund_count' => $pendingRefundCount,
-                'total_flights'        => Flight::count(),
-                'total_users'          => User::count(),
+                'total_revenue'           => $totalRevenue,
+                'total_refunded'          => $totalRefunded,
+                'total_cancellation_fees' => $totalCancellationFees,
+                'confirmed_count'         => $confirmedCount,
+                'pending_refund_count'    => $pendingRefundCount,
+                'total_flights'           => Flight::count(),
+                'total_users'             => User::count(),
             ],
             'daily_sales'   => $dailySales,
             'airline_sales' => $airlineSales,
@@ -312,7 +316,7 @@ class AdminController extends Controller
     }
 
     /**
-     * 4C. Cancel Flight & Auto-Refund All Active Bookings
+     * 4C. Cancel Flight & Auto-Refund All Active Bookings (100% Free Refund)
      */
     public function cancelFlightAndRefund(Request $request, $id)
     {
@@ -335,9 +339,14 @@ class AdminController extends Controller
             $refundedTotal = (float) $activeBookings->sum('total_price');
 
             foreach ($activeBookings as $booking) {
+                $refundRef = $booking->refund_reference ?: ('RFD-' . strtoupper(Str::random(6)));
                 $booking->update([
-                    'status'         => 'cancelled',
-                    'payment_status' => 'refunded',
+                    'status'           => 'cancelled',
+                    'payment_status'   => 'refunded',
+                    'cancel_reason'    => $reason,
+                    'cancellation_fee' => 0,
+                    'refunded_amount'  => (float) $booking->total_price,
+                    'refund_reference' => $refundRef,
                 ]);
             }
 
@@ -355,7 +364,7 @@ class AdminController extends Controller
 
         return response()->json([
             'status'         => true,
-            'message'        => "Flight {$flight->flight_number} cancelled. {$refundedCount} booking(s) auto-refunded (৳" . number_format($refundedTotal) . ").",
+            'message'        => "Flight {$flight->flight_number} cancelled. {$refundedCount} booking(s) auto-refunded 100% (৳" . number_format($refundedTotal) . ").",
             'refunded_count' => $refundedCount,
             'refunded_total' => $refundedTotal,
             'flight'         => $flight->fresh(),
@@ -442,7 +451,7 @@ class AdminController extends Controller
     }
 
     /**
-     * 8. Approve Refund Request -> Marks booking cancelled & restores seats to flight
+     * 8. Approve Refund Request -> Marks booking cancelled, saves exact refund & restores seats
      */
     public function approveRefund($id)
     {
@@ -455,7 +464,13 @@ class AdminController extends Controller
             return response()->json(['status' => false, 'message' => 'Refund already processed.'], 400);
         }
 
-        DB::transaction(function () use ($booking) {
+        $refundedAmount = ((float) $booking->refunded_amount > 0 || (float) $booking->cancellation_fee > 0)
+            ? (float) $booking->refunded_amount
+            : (float) $booking->total_price;
+        $cancellationFee = (float) ($booking->cancellation_fee ?? 0);
+        $refundRef = $booking->refund_reference ?: ('RFD-' . strtoupper(Str::random(6)));
+
+        DB::transaction(function () use ($booking, $refundedAmount, $cancellationFee, $refundRef) {
             $seatList = array_filter(array_map('trim', explode(',', (string) $booking->seat_numbers)));
 
             if (!empty($seatList)) {
@@ -471,19 +486,25 @@ class AdminController extends Controller
             }
 
             $booking->update([
-                'status'         => 'cancelled',
-                'payment_status' => 'refunded',
+                'status'           => 'cancelled',
+                'payment_status'   => 'refunded',
+                'cancellation_fee' => $cancellationFee,
+                'refunded_amount'  => $refundedAmount,
+                'refund_reference' => $refundRef,
             ]);
         });
 
         return response()->json([
-            'status'  => true,
-            'message' => "Refund approved for PNR {$booking->booking_reference}. Seats restored to flight inventory.",
+            'status'           => true,
+            'message'          => "Refund approved for PNR {$booking->booking_reference} (Ref: {$refundRef}, Refunded: ৳" . number_format($refundedAmount, 2) . ", Fee: ৳" . number_format($cancellationFee, 2) . "). Seats restored.",
+            'refund_reference' => $refundRef,
+            'refunded_amount'  => $refundedAmount,
+            'cancellation_fee' => $cancellationFee,
         ]);
     }
 
     /**
-     * 9. Reject Refund Request -> Keeps booking confirmed
+     * 9. Reject Refund Request -> Keeps booking confirmed & resets refund fields
      */
     public function rejectRefund($id)
     {
@@ -492,7 +513,14 @@ class AdminController extends Controller
             return response()->json(['status' => false, 'message' => 'Booking not found.'], 404);
         }
 
-        $booking->update(['status' => 'confirmed']);
+        $booking->update([
+            'status'           => 'confirmed',
+            'payment_status'   => 'paid',
+            'cancel_reason'    => null,
+            'cancellation_fee' => 0,
+            'refunded_amount'  => 0,
+            'refund_reference' => null,
+        ]);
 
         return response()->json([
             'status'  => true,
