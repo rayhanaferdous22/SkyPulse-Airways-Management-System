@@ -20,5 +20,9 @@ class Flight extends Model
     'business_price',
     'first_class_price',
     'available_seats',
+    'status',
+    'delay_reason',
+    'original_departure_time',
+    'original_arrival_time',
 ];
 }
