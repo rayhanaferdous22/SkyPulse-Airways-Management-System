@@ -41,7 +41,14 @@ const BAGGAGE_OPTIONS = [
   { id: '40kg Heavy (+20kg)', label: '40kg Heavy (+20kg)', fee: 2800 },
 ];
 
-// মোবাইল ব্যাংকিং (MFS) ওয়ালেটগুলোর ব্র্যান্ডেড কালার থিম ও ট্যাগ
+const CANCEL_REASONS = [
+  'Change of travel plan',
+  'Flight delayed or rescheduled',
+  'Medical / Personal emergency',
+  'Booked by mistake',
+  'Other',
+];
+
 const WALLET_THEMES = {
   bKash: { label: 'bKash', gradient: 'linear-gradient(135deg, #be185d 0%, #e11d48 100%)', color: '#fce7f3', tag: 'Instant MFS' },
   Nagad: { label: 'Nagad', gradient: 'linear-gradient(135deg, #c2410c 0%, #f97316 100%)', color: '#ffedd5', tag: 'Instant MFS' },
@@ -49,7 +56,6 @@ const WALLET_THEMES = {
   Upay: { label: 'Upay', gradient: 'linear-gradient(135deg, #0369a1 0%, #0284c7 100%)', color: '#e0f2fe', tag: 'UCB Fintech' },
 };
 
-// ব্যাংক ট্রান্সফারের জন্য জনপ্রিয় ব্যাংকগুলোর তালিকা
 const BANK_LIST = [
   'BRAC Bank PLC',
   'The City Bank PLC',
@@ -59,7 +65,6 @@ const BANK_LIST = [
   'Sonali Bank PLC',
 ];
 
-// কার্ডের প্রথম ডিজিট দেখে অটোমেটিক VISA / Mastercard / AMEX ডিটেক্ট করার ফাংশন
 function detectCardBrand(cardNumber) {
   const digits = (cardNumber || '').replace(/\D/g, '');
   if (/^4/.test(digits)) {
@@ -74,7 +79,6 @@ function detectCardBrand(cardNumber) {
   return { name: 'CARD', gradient: 'linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #334155 100%)', badgeColor: '#cbd5e1' };
 }
 
-// ফ্লাইটের স্ট্যাটাস ব্যাজ হেল্পার (On Time / Delayed / Rescheduled / Cancelled)
 function getFlightStatusMeta(status) {
   switch ((status || '').toLowerCase()) {
     case 'delayed':
@@ -88,15 +92,61 @@ function getFlightStatusMeta(status) {
   }
 }
 
+// Helper: Calculate professional refund estimate based on time left & flight status
+function calculateRefundEstimate(booking) {
+  const paid = Number(booking?.total_price || 0);
+  const flightStatus = (booking?.flight?.status || 'on_time').toLowerCase();
+
+  // If airline delayed/rescheduled/cancelled the flight -> 100% free refund
+  if (['delayed', 'rescheduled', 'cancelled'].includes(flightStatus)) {
+    return {
+      paid,
+      feePercent: 0,
+      feeAmount: 0,
+      refundAmount: paid,
+      policyNote: 'Full refund (0% fee) due to airline schedule disruption.',
+    };
+  }
+
+  let hoursLeft = 72;
+  if (booking?.flight?.departure_time) {
+    const dep = new Date(booking.flight.departure_time.replace(' ', 'T'));
+    hoursLeft = (dep.getTime() - Date.now()) / (1000 * 60 * 60);
+  }
+
+  if (hoursLeft >= 48) {
+    const fee = Math.round(paid * 0.1);
+    return { paid, feePercent: 10, feeAmount: fee, refundAmount: paid - fee, policyNote: '48h+ before departure (10% cancellation fee).' };
+  }
+  if (hoursLeft >= 24) {
+    const fee = Math.round(paid * 0.25);
+    return { paid, feePercent: 25, feeAmount: fee, refundAmount: paid - fee, policyNote: '24–48h before departure (25% cancellation fee).' };
+  }
+  const fee = Math.round(paid * 0.5);
+  return { paid, feePercent: 50, feeAmount: fee, refundAmount: paid - fee, policyNote: 'Less than 24h before departure (50% cancellation fee).' };
+}
+
+// Helper: Check if a flight booking should show active delay/reschedule/cancel alert
+function isBookingAlertActive(booking) {
+  if (!booking || booking.status === 'cancelled') return false;
+  const st = (booking.flight?.status || '').toLowerCase();
+  if (!['delayed', 'rescheduled', 'cancelled'].includes(st)) return false;
+
+  // Hide alert once the scheduled/rescheduled departure time has passed
+  if (booking.flight?.departure_time) {
+    const depTime = new Date(booking.flight.departure_time.replace(' ', 'T'));
+    if (depTime < new Date()) return false;
+  }
+  return true;
+}
+
 export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout }) {
   const [activeTab, setActiveTab] = useState('search');
   const [currency, setCurrency] = useState('BDT');
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  // Dynamic Airports State
   const [dynamicAirports, setDynamicAirports] = useState(AIRPORTS);
 
-  // Flight Search States
   const [origin, setOrigin] = useState('');
   const [destination, setDestination] = useState('');
   const [date, setDate] = useState('');
@@ -105,7 +155,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const [flights, setFlights] = useState([]);
   const [loading, setLoading] = useState(false);
 
-  // Seat Selection & 2-Step Checkout Modal States
   const [selectedFlight, setSelectedFlight] = useState(null);
   const [checkoutStep, setCheckoutStep] = useState('seats');
   const [seats, setSeats] = useState([]);
@@ -120,24 +169,20 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const [emergencyContact, setEmergencyContact] = useState('');
   const [seatError, setSeatError] = useState('');
 
-  // Optional Add-ons & Dynamic Promo States
   const [selectedBaggage, setSelectedBaggage] = useState(BAGGAGE_OPTIONS[0]);
   const [promoInput, setPromoInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState(null);
   const [promoMessage, setPromoMessage] = useState('');
 
-  // Live Promo Notification States
   const [activePromos, setActivePromos] = useState([]);
   const [promoNotifOpen, setPromoNotifOpen] = useState(false);
   const [newPromoPopup, setNewPromoPopup] = useState(null);
   const [copiedCode, setCopiedCode] = useState('');
   const [usedPromoCodes, setUsedPromoCodes] = useState([]);
 
-  // Flight Delay / Reschedule Live Alert States
   const [flightAlertPopup, setFlightAlertPopup] = useState(null);
   const [flightAlertMenuOpen, setFlightAlertMenuOpen] = useState(false);
 
-  // Payment Gateway States
   const [paymentMethod, setPaymentMethod] = useState('Card');
   const [cardNumber, setCardNumber] = useState('');
   const [cardHolder, setCardHolder] = useState(user?.name || '');
@@ -149,11 +194,11 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const [bankName, setBankName] = useState('BRAC Bank PLC');
   const [bankAccount, setBankAccount] = useState('');
 
-  // My Bookings & Live Pop-up States
   const [myBookings, setMyBookings] = useState([]);
   const [bookingsLoading, setBookingsLoading] = useState(false);
   const [cancellingId, setCancellingId] = useState(null);
   const [cancelConfirmBooking, setCancelConfirmBooking] = useState(null);
+  const [cancelReason, setCancelReason] = useState(CANCEL_REASONS[0]);
   const [statusPopup, setStatusPopup] = useState(null);
   const prevStatusMapRef = useRef({});
 
@@ -183,7 +228,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const getEconomyPrice = (flight) =>
     Number(flight?.pricing?.dynamic_price ?? flight?.price ?? 0);
 
-  // Unique signature for a flight status update so the popup shows once per change
   const getFlightAlertKey = (booking) => {
     const f = booking.flight || {};
     return `${booking.id}_${f.status || 'on_time'}_${f.departure_time || ''}_${f.delay_reason || ''}`;
@@ -201,7 +245,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     setFlightAlertPopup(null);
   };
 
-  // Fetch Active Promos for Live Notifications
   const fetchActivePromos = async () => {
     try {
       const res = await api.get('/promos/active');
@@ -220,9 +263,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
           setNewPromoPopup(latestUnseen);
         }
       }
-    } catch (err) {
-      // Silently ignore if route is not yet available
-    }
+    } catch (err) {}
   };
 
   useEffect(() => {
@@ -239,13 +280,11 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     setNewPromoPopup(null);
   };
 
-  // সাইড পপ-আপ ১০ সেকেন্ড পর অটো বন্ধ হওয়ার টাইমার
   useEffect(() => {
     if (!newPromoPopup) return;
     const timer = setTimeout(() => {
       handleDismissPromoPopup(newPromoPopup.id);
     }, 10000);
-
     return () => clearTimeout(timer);
   }, [newPromoPopup]);
 
@@ -253,11 +292,9 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     navigator.clipboard.writeText(code);
     setCopiedCode(code);
     setPromoInput(code);
-
     if (promoIdToDismiss) {
       handleDismissPromoPopup(promoIdToDismiss);
     }
-
     setTimeout(() => setCopiedCode(''), 2000);
   };
 
@@ -287,7 +324,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     }
   };
 
-  // Search debounce + 8-second auto-sync
   useEffect(() => {
     fetchAirports();
     const timer = setTimeout(() => {
@@ -305,7 +341,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     };
   }, [origin, destination, date]);
 
-  // 8-second auto-polling for My Bookings
   useEffect(() => {
     if (!user?.id) return;
     fetchUserBookings(true);
@@ -328,10 +363,12 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
         list.forEach((b) => {
           const prevStatus = prevStatusMapRef.current[b.id];
           if (prevStatus === 'cancel_requested' && b.status === 'cancelled') {
+            const refundRef = b.refund_reference || `RFD-${b.booking_reference}`;
+            const method = b.payment_method || 'original payment method';
             setStatusPopup({
               type: 'refunded',
               title: 'Refund Approved & Processed!',
-              message: `Your cancellation request for PNR ${b.booking_reference} has been approved by Admin. ${formatPrice(b.total_price)} has been refunded to your payment method.`,
+              message: `Your cancellation for PNR ${b.booking_reference} has been approved.\nRefund Ref: ${refundRef}\nAmount: ${formatPrice(b.total_price)} will be returned to ${method} (typically within 3–5 business days for cards, instant for MFS).`,
             });
             fetchFlights({ origin, destination, date }, false);
           } else if (prevStatus === 'cancel_requested' && b.status === 'confirmed') {
@@ -344,14 +381,12 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
           prevStatusMapRef.current[b.id] = b.status;
         });
 
-        // Check for Delayed / Rescheduled / Cancelled flights on user's active bookings
+        // Show popup ONLY for active (non-departed) affected flights not yet dismissed
         const alertStorageKey = `seen_flight_alerts_user_${user.id}`;
         const seenAlertKeys = JSON.parse(localStorage.getItem(alertStorageKey) || '[]');
-        const affectedBooking = list.find((b) => {
-          if (b.status === 'cancelled') return false;
-          const st = (b.flight?.status || '').toLowerCase();
-          return ['delayed', 'rescheduled', 'cancelled'].includes(st) && !seenAlertKeys.includes(getFlightAlertKey(b));
-        });
+        const affectedBooking = list.find(
+          (b) => isBookingAlertActive(b) && !seenAlertKeys.includes(getFlightAlertKey(b))
+        );
 
         if (affectedBooking) {
           setFlightAlertPopup(affectedBooking);
@@ -834,11 +869,15 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const confirmCancelRequest = async () => {
     if (!cancelConfirmBooking) return;
     const target = cancelConfirmBooking;
+    const estimate = calculateRefundEstimate(target);
     setCancellingId(target.id);
 
     try {
       const res = await api.post(`/bookings/${target.id}/cancel`, {
         user_id: user.id,
+        reason: cancelReason,
+        estimated_refund: estimate.refundAmount,
+        cancellation_fee: estimate.feeAmount,
       });
 
       if (res.data.status) {
@@ -847,7 +886,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
         setStatusPopup({
           type: 'holding',
           title: 'Cancellation Request Sent (Holding State)',
-          message: `Your cancellation & refund request for PNR ${target.booking_reference} (${formatPrice(target.total_price)}) has been sent to Admin. Your ticket is currently in a Holding State until Admin approves the refund.`,
+          message: `Your request for PNR ${target.booking_reference} has been sent to Admin.\nReason: ${cancelReason}\nEstimated Refund: ${formatPrice(estimate.refundAmount)} (Fee: ${formatPrice(estimate.feeAmount)})\nYour ticket is currently in a Holding State until Admin approves the refund.`,
         });
         fetchUserBookings(false);
       }
@@ -906,12 +945,8 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
 
   const holdingCount = myBookings.filter((b) => b.status === 'cancel_requested').length;
 
-  // Active bookings whose flights are delayed, rescheduled, or cancelled
-  const affectedFlightBookings = myBookings.filter((b) => {
-    if (b.status === 'cancelled') return false;
-    const st = (b.flight?.status || '').toLowerCase();
-    return ['delayed', 'rescheduled', 'cancelled'].includes(st);
-  });
+  // Only show active alerts for flights that have NOT departed yet
+  const affectedFlightBookings = myBookings.filter((b) => isBookingAlertActive(b));
 
   const promoStorageKey = user?.id ? `used_promos_user_${user.id}` : 'used_promos_guest';
   const localUsedPromos = JSON.parse(localStorage.getItem(promoStorageKey) || '[]');
@@ -961,7 +996,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
           </button>
         </div>
 
-        {/* Right Controls: Flight Alerts + Offers Bell + Currency Selector + Profile Avatar Pill */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
           {/* Flight Schedule Alert Bell */}
           {affectedFlightBookings.length > 0 && (
@@ -1489,7 +1523,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
             )}
           </div>
 
-          {/* Flight Results List */}
           {loading ? (
             <div style={{ textAlign: 'center', padding: '50px', fontSize: '1.1rem', color: palette.textSecondary }}>
               Searching live flights...
@@ -1805,7 +1838,10 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                           <button
                             type="button"
                             disabled={cancellingId === booking.id}
-                            onClick={() => setCancelConfirmBooking(booking)}
+                            onClick={() => {
+                              setCancelReason(CANCEL_REASONS[0]);
+                              setCancelConfirmBooking(booking);
+                            }}
                             style={{
                               padding: '8px 14px',
                               borderRadius: '8px',
@@ -2042,9 +2078,10 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
           document.body
         )}
 
-      {/* POP-UP MODAL 1: CONFIRM CANCELLATION REQUEST */}
-      {cancelConfirmBooking &&
-        createPortal(
+      {/* POP-UP MODAL 1: PROFESSIONAL CANCELLATION & REFUND BREAKDOWN */}
+      {cancelConfirmBooking && (() => {
+        const estimate = calculateRefundEstimate(cancelConfirmBooking);
+        return createPortal(
           <div
             onClick={() => setCancelConfirmBooking(null)}
             style={{
@@ -2063,7 +2100,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
               onClick={(e) => e.stopPropagation()}
               style={{
                 width: '100%',
-                maxWidth: '440px',
+                maxWidth: '460px',
                 backgroundColor: palette.modalBg,
                 color: palette.textPrimary,
                 border: '1.5px solid #f59e0b',
@@ -2072,14 +2109,54 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                 boxShadow: '0 25px 60px rgba(0,0,0,0.6)',
               }}
             >
-              <h3 style={{ margin: '0 0 10px', color: '#f59e0b' }}>⚠️ Request Ticket Cancellation & Refund?</h3>
-              <p style={{ fontSize: '0.9rem', lineHeight: '1.5', color: palette.textSecondary, margin: '0 0 16px' }}>
-                You are requesting cancellation for <strong>PNR {cancelConfirmBooking.booking_reference}</strong> (Seats: <strong>{cancelConfirmBooking.seat_numbers}</strong>).
-                <br /><br />
-                • Refund Amount: <strong>{formatPrice(cancelConfirmBooking.total_price)}</strong>
-                <br />
-                • Once you click <strong>OK</strong>, your ticket will enter a <strong>Holding State</strong> until Admin approves the refund.
-              </p>
+              <h3 style={{ margin: '0 0 8px', color: '#f59e0b' }}>⚠️ Request Ticket Cancellation & Refund</h3>
+              <div style={{ fontSize: '0.85rem', color: palette.textSecondary, marginBottom: '12px' }}>
+                PNR: <strong>{cancelConfirmBooking.booking_reference}</strong> • Seats: <strong>{cancelConfirmBooking.seat_numbers}</strong>
+              </div>
+
+              <div style={{
+                backgroundColor: palette.subPanelBg,
+                border: palette.subPanelBorder,
+                borderRadius: '12px',
+                padding: '12px 14px',
+                marginBottom: '14px',
+                fontSize: '0.86rem',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px',
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Original Paid Amount:</span>
+                  <strong>{formatPrice(estimate.paid)}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', color: estimate.feeAmount > 0 ? '#ef4444' : '#10b981' }}>
+                  <span>Cancellation Fee ({estimate.feePercent}%):</span>
+                  <strong>- {formatPrice(estimate.feeAmount)}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '8px', borderTop: '1px dashed #64748b', fontSize: '0.96rem' }}>
+                  <strong>Net Refundable Amount:</strong>
+                  <strong style={{ color: '#10b981' }}>{formatPrice(estimate.refundAmount)}</strong>
+                </div>
+                <div style={{ fontSize: '0.74rem', color: palette.textSecondary, marginTop: '2px' }}>
+                  ℹ️ {estimate.policyNote}
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '16px' }}>
+                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: '700', marginBottom: '5px' }}>
+                  Reason for Cancellation *
+                </label>
+                <select
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  style={inputStyle(theme)}
+                >
+                  {CANCEL_REASONS.map((r) => (
+                    <option key={r} value={r}>{r}</option>
+                  ))}
+                </select>
+              </div>
+
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
                 <button
                   type="button"
@@ -2094,13 +2171,14 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                   onClick={confirmCancelRequest}
                   style={{ padding: '9px 18px', borderRadius: '8px', border: 'none', background: '#f59e0b', color: '#fff', fontWeight: '800', cursor: 'pointer' }}
                 >
-                  {cancellingId === cancelConfirmBooking.id ? 'Sending...' : 'OK, Submit Request'}
+                  {cancellingId === cancelConfirmBooking.id ? 'Sending...' : 'Confirm & Request Refund'}
                 </button>
               </div>
             </div>
           </div>,
           document.body
-        )}
+        );
+      })()}
 
       {/* POP-UP MODAL 2: HOLDING STATE & REFUND APPROVED LIVE NOTIFICATION */}
       {statusPopup &&
@@ -2139,7 +2217,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
               <h3 style={{ margin: '0 0 10px', color: statusPopup.type === 'refunded' ? '#10b981' : statusPopup.type === 'holding' ? '#f59e0b' : '#ef4444' }}>
                 {statusPopup.title}
               </h3>
-              <p style={{ fontSize: '0.92rem', lineHeight: '1.55', color: palette.textSecondary, margin: '0 0 20px' }}>
+              <p style={{ fontSize: '0.92rem', lineHeight: '1.55', color: palette.textSecondary, margin: '0 0 20px', whiteSpace: 'pre-line' }}>
                 {statusPopup.message}
               </p>
               <button
@@ -2195,7 +2273,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                 boxShadow: '0 25px 60px rgba(0,0,0,0.65)',
               }}
             >
-              {/* Modal Header */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: isLight ? '1px solid #cbd5e1' : '1px solid #334155', paddingBottom: '14px', marginBottom: '18px' }}>
                 <div>
                   <span style={{ fontSize: '0.75rem', fontWeight: '800', letterSpacing: '1px', color: palette.priceAccent, textTransform: 'uppercase' }}>
@@ -2235,7 +2312,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                     <div style={{ textAlign: 'center', padding: '50px', fontSize: '1rem' }}>Loading live cabin seat map...</div>
                   ) : (
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))', gap: '24px', alignItems: 'start' }}>
-                      {/* LEFT COLUMN: AIRCRAFT FUSELAGE & AISLE SEAT MAP */}
                       <div style={{
                         backgroundColor: palette.subPanelBg,
                         border: palette.subPanelBorder,
@@ -2339,7 +2415,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                         </div>
                       </div>
 
-                      {/* RIGHT COLUMN: COMPLETE PASSENGER REGISTRATION FORM & FARE SUMMARY */}
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                         <div style={{ backgroundColor: palette.subPanelBg, border: palette.subPanelBorder, borderRadius: '14px', padding: '16px' }}>
                           <div style={{ fontSize: '0.82rem', fontWeight: '800', color: palette.headingAccent, marginBottom: '10px', textTransform: 'uppercase' }}>
@@ -2459,10 +2534,8 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                   )}
                 </form>
               ) : (
-                /* STEP 2: PAYMENT GATEWAY UI */
                 <form onSubmit={handleProcessPaymentAndBook}>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))', gap: '24px', alignItems: 'start' }}>
-                    {/* LEFT: PAYMENT METHOD SELECTOR & LIVE PREVIEW CARDS */}
                     <div style={{ backgroundColor: palette.subPanelBg, border: palette.subPanelBorder, borderRadius: '14px', padding: '18px' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                         <span style={{ fontSize: '0.82rem', fontWeight: '800', color: palette.headingAccent, textTransform: 'uppercase' }}>
@@ -2496,7 +2569,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                         ))}
                       </div>
 
-                      {/* 1. CARD */}
                       {paymentMethod === 'Card' && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                           <div style={{
@@ -2603,7 +2675,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                         </div>
                       )}
 
-                      {/* 2. MOBILE BANKING */}
                       {paymentMethod === 'Mobile Banking' && (() => {
                         const wallet = WALLET_THEMES[mobileWallet] || WALLET_THEMES.bKash;
                         return (
@@ -2687,7 +2758,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                         );
                       })()}
 
-                      {/* 3. BANK TRANSFER */}
                       {paymentMethod === 'Bank Transfer' && (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                           <div style={{
@@ -2736,7 +2806,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                       )}
                     </div>
 
-                    {/* RIGHT: PROMO CODE & ITEMIZED SUMMARY */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                       <div style={{ backgroundColor: palette.subPanelBg, border: palette.subPanelBorder, borderRadius: '14px', padding: '18px' }}>
                         <div style={{ fontSize: '0.82rem', fontWeight: '800', color: palette.headingAccent, marginBottom: '10px', textTransform: 'uppercase' }}>
@@ -2832,7 +2901,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
           document.body
         )}
 
-      {/* Account Drawer */}
       <AccountDrawer
         isOpen={drawerOpen}
         onClose={() => setDrawerOpen(false)}
