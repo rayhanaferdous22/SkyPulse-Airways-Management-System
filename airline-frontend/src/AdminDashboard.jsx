@@ -67,14 +67,13 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
   const [editingAirportId, setEditingAirportId] = useState(null);
   const [deleteConfirmAirport, setDeleteConfirmAirport] = useState(null);
 
-  // Promo Code Management States (ডাটাবেস থেকে লোড হবে)
+  // Promo Code Management States (ডাটাবেস থেকে লোড হবে, কোনো max_discount ক্যাপ নেই)
   const [promos, setPromos] = useState([]);
   const [editingPromoId, setEditingPromoId] = useState(null);
   const [promoForm, setPromoForm] = useState({
     code: '',
     type: 'percentage',
     value: '',
-    max_discount: '',
     expires_at: '',
     is_active: true,
   });
@@ -738,20 +737,24 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     }
   };
 
-  // Promo Code CRUD Handlers (Strictly Database-Driven)
+  // Promo Code CRUD Handlers (Strictly Database-Driven, no max_discount cap)
   const handleSavePromo = async (e) => {
     e.preventDefault();
     const payload = {
       code: promoForm.code.trim().toUpperCase(),
       type: promoForm.type,
       value: Number(promoForm.value || 0),
-      max_discount: promoForm.max_discount ? Number(promoForm.max_discount) : null,
       expires_at: promoForm.expires_at || null,
       is_active: Boolean(promoForm.is_active),
     };
 
     if (!payload.code || payload.value <= 0) {
       showToast('error', 'Please enter a valid promo code and discount value.');
+      return;
+    }
+
+    if (payload.type === 'percentage' && payload.value > 100) {
+      showToast('error', 'Percentage discount cannot exceed 100%.');
       return;
     }
 
@@ -768,7 +771,6 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
         code: '',
         type: 'percentage',
         value: '',
-        max_discount: '',
         expires_at: '',
         is_active: true,
       });
@@ -784,7 +786,6 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
       code: promo.code || '',
       type: promo.type || 'percentage',
       value: promo.value ?? '',
-      max_discount: promo.max_discount ?? '',
       expires_at: promo.expires_at ? promo.expires_at.slice(0, 10) : '',
       is_active: Boolean(promo.is_active),
     });
@@ -1552,6 +1553,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                           type="number"
                           required
                           min={1}
+                          max={promoForm.type === 'percentage' ? 100 : undefined}
                           placeholder={promoForm.type === 'percentage' ? 'e.g., 10' : 'e.g., 500'}
                           value={promoForm.value}
                           onChange={(e) => setPromoForm({ ...promoForm, value: e.target.value })}
@@ -1559,27 +1561,14 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                         />
                       </div>
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                      <div>
-                        <label style={{ fontSize: '0.76rem', opacity: 0.75 }}>Max Discount (BDT)</label>
-                        <input
-                          type="number"
-                          min={0}
-                          placeholder="e.g., 2000"
-                          value={promoForm.max_discount}
-                          onChange={(e) => setPromoForm({ ...promoForm, max_discount: e.target.value })}
-                          style={inputStyle}
-                        />
-                      </div>
-                      <div>
-                        <label style={{ fontSize: '0.76rem', opacity: 0.75 }}>Expiry Date</label>
-                        <input
-                          type="date"
-                          value={promoForm.expires_at}
-                          onChange={(e) => setPromoForm({ ...promoForm, expires_at: e.target.value })}
-                          style={inputStyle}
-                        />
-                      </div>
+                    <div>
+                      <label style={{ fontSize: '0.76rem', opacity: 0.75 }}>Expiry Date</label>
+                      <input
+                        type="date"
+                        value={promoForm.expires_at}
+                        onChange={(e) => setPromoForm({ ...promoForm, expires_at: e.target.value })}
+                        style={inputStyle}
+                      />
                     </div>
                     <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.86rem', cursor: 'pointer' }}>
                       <input
@@ -1598,7 +1587,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                           type="button"
                           onClick={() => {
                             setEditingPromoId(null);
-                            setPromoForm({ code: '', type: 'percentage', value: '', max_discount: '', expires_at: '', is_active: true });
+                            setPromoForm({ code: '', type: 'percentage', value: '', expires_at: '', is_active: true });
                           }}
                           style={{ padding: '9px 14px', borderRadius: '10px', border: '1px solid #64748b', background: 'transparent', color: 'inherit', cursor: 'pointer' }}
                         >
@@ -1649,8 +1638,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                               </span>
                             </div>
                             <div style={{ fontSize: '0.8rem', opacity: 0.78, marginTop: '3px' }}>
-                              {p.type === 'percentage' ? `${p.value}% Off` : `৳${p.value} Flat Off`}
-                              {p.max_discount ? ` • Max ৳${Number(p.max_discount).toLocaleString()}` : ''}
+                              {p.type === 'percentage' ? `${p.value}% Off Total Bill` : `৳${p.value} Flat Off`}
                               {p.expires_at ? ` • Expires: ${p.expires_at}` : ''}
                             </div>
                           </div>
