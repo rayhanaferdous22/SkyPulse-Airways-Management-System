@@ -74,6 +74,20 @@ function detectCardBrand(cardNumber) {
   return { name: 'CARD', gradient: 'linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #334155 100%)', badgeColor: '#cbd5e1' };
 }
 
+// ফ্লাইটের স্ট্যাটাস ব্যাজ হেল্পার (On Time / Delayed / Rescheduled / Cancelled)
+function getFlightStatusMeta(status) {
+  switch ((status || '').toLowerCase()) {
+    case 'delayed':
+      return { label: 'DELAYED', icon: '🟡', bg: 'rgba(245, 158, 11, 0.2)', color: '#f59e0b', border: '1px solid #f59e0b' };
+    case 'rescheduled':
+      return { label: 'RESCHEDULED', icon: '🔵', bg: 'rgba(14, 165, 233, 0.2)', color: '#0ea5e9', border: '1px solid #0ea5e9' };
+    case 'cancelled':
+      return { label: 'CANCELLED', icon: '🔴', bg: 'rgba(239, 68, 68, 0.2)', color: '#ef4444', border: '1px solid #ef4444' };
+    default:
+      return { label: 'ON TIME', icon: '🟢', bg: 'rgba(16, 185, 129, 0.16)', color: '#10b981', border: '1px solid rgba(16, 185, 129, 0.45)' };
+  }
+}
+
 export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout }) {
   const [activeTab, setActiveTab] = useState('search');
   const [currency, setCurrency] = useState('BDT');
@@ -218,7 +232,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     setCopiedCode(code);
     setPromoInput(code); // Auto-fill promo input for quick checkout use
 
-    // পপ-আপ থেকে কপি করলে পপ-আপটি সাথে সাথেই বন্ধ হবে
     if (promoIdToDismiss) {
       handleDismissPromoPopup(promoIdToDismiss);
     }
@@ -309,7 +322,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
           prevStatusMapRef.current[b.id] = b.status;
         });
 
-        // ইউজার ইতিমধ্যে কোন কোন প্রোমো কোড ব্যবহার (avail) করেছে তা বের করা
         const usedCodes = list
           .filter((b) => b.status !== 'cancelled' && b.promo_code)
           .map((b) => b.promo_code.toUpperCase());
@@ -399,7 +411,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
 
           <div class="status-banner">
             <span>TICKET STATUS: ${isHolding ? 'REFUND PENDING (HOLDING)' : booking.status.toUpperCase()}</span>
-            <span>PAYMENT STATUS: ${(booking.payment_status || 'PAID').toUpperCase()}</span>
+            <span>FLIGHT STATUS: ${(booking.flight?.status || 'ON_TIME').toUpperCase()}</span>
           </div>
 
           <div class="section">
@@ -596,7 +608,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     return calculateSeatSubtotal() + Number(selectedBaggage?.fee || 0);
   };
 
-  // ব্যাকএন্ড API থেকে আসা ডিসকাউন্ট হিসাব
   const calculateDiscount = () => {
     if (!appliedPromo) return 0;
     return Number(appliedPromo.discount_amount || 0);
@@ -606,7 +617,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
     return Math.max(0, calculateSubTotalWithBaggage() - calculateDiscount());
   };
 
-  // ডাইনামিক প্রোমো কোড ভ্যালিডেশন (/api/promos/validate)
   const handleApplyPromo = async () => {
     const code = promoInput.trim().toUpperCase();
     if (!code) {
@@ -749,7 +759,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
       });
 
       if (res.data.status) {
-        // প্রোমো কোডটি সফলভাবে ব্যবহার (avail) করার সাথে সাথে তাৎক্ষণিক অটো-রিমুভ ও localStorage-এ সেভ
         if (appliedPromo?.code) {
           const usedCodeUpper = appliedPromo.code.toUpperCase();
           setUsedPromoCodes((prev) => Array.from(new Set([...prev, usedCodeUpper])));
@@ -856,7 +865,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
 
   const holdingCount = myBookings.filter((b) => b.status === 'cancel_requested').length;
 
-  // শুধু সেই অ্যাক্টিভ প্রোমোগুলোই দেখাবে ও ব্যাজে গুনবে যেগুলো ইউজার এখনো ব্যবহার (avail) করেনি
   const promoStorageKey = user?.id ? `used_promos_user_${user.id}` : 'used_promos_guest';
   const localUsedPromos = JSON.parse(localStorage.getItem(promoStorageKey) || '[]');
   const allUsedPromos = Array.from(new Set([...usedPromoCodes, ...localUsedPromos]));
@@ -1294,12 +1302,20 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               {filteredFlights.map((flight) => {
                 const isPast = new Date(flight.departure_time.replace(' ', 'T')) < todayStart;
+                const statusMeta = getFlightStatusMeta(flight.status);
+                const isFlightCancelled = (flight.status || '').toLowerCase() === 'cancelled';
+                const isDelayedOrRescheduled = ['delayed', 'rescheduled'].includes((flight.status || '').toLowerCase());
+
                 return (
                   <div
                     key={flight.id}
                     style={{
                       backgroundColor: palette.cardBg,
-                      border: palette.cardBorder,
+                      border: isFlightCancelled
+                        ? '1.5px solid #ef4444'
+                        : isDelayedOrRescheduled
+                        ? statusMeta.border
+                        : palette.cardBorder,
                       borderRadius: '14px',
                       padding: '20px 24px',
                       display: 'flex',
@@ -1307,31 +1323,67 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                       alignItems: 'center',
                       flexWrap: 'wrap',
                       gap: '16px',
-                      opacity: isPast ? 0.85 : 1,
+                      opacity: isPast || isFlightCancelled ? 0.85 : 1,
                     }}
                   >
                     <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
                         <span style={{ fontWeight: '800', fontSize: '1.05rem', color: palette.headingAccent }}>{flight.airline}</span>
                         <span style={{ fontSize: '0.78rem', padding: '2px 8px', borderRadius: '6px', backgroundColor: palette.subPanelBg, fontWeight: '700' }}>
                           {flight.flight_number}
                         </span>
+
+                        {/* Live Flight Status Badge */}
+                        <span style={{
+                          fontSize: '0.72rem',
+                          padding: '2px 9px',
+                          borderRadius: '999px',
+                          backgroundColor: statusMeta.bg,
+                          color: statusMeta.color,
+                          border: statusMeta.border,
+                          fontWeight: '800',
+                        }}>
+                          {statusMeta.icon} {statusMeta.label}
+                        </span>
+
                         {isPast && (
                           <span style={{ fontSize: '0.72rem', padding: '2px 8px', borderRadius: '999px', backgroundColor: 'rgba(100, 116, 139, 0.25)', color: '#94a3b8', fontWeight: '800' }}>
                             DEPARTED
                           </span>
                         )}
                       </div>
+
                       <div style={{ fontSize: '1.15rem', fontWeight: '800' }}>
                         {flight.origin} <span style={{ color: '#0284c7' }}>➔</span> {flight.destination}
                       </div>
+
                       <div style={{ fontSize: '0.85rem', color: palette.textSecondary, marginTop: '4px' }}>
-                        Dep: <strong>{flight.departure_time}</strong> • Arr: <strong>{flight.arrival_time}</strong>
+                        {isDelayedOrRescheduled && flight.original_departure_time && (
+                          <div style={{ fontSize: '0.78rem', color: '#94a3b8', textDecoration: 'line-through', marginBottom: '2px' }}>
+                            Previous Dep: {flight.original_departure_time}
+                          </div>
+                        )}
+                        Dep: <strong style={{ color: isDelayedOrRescheduled ? statusMeta.color : 'inherit' }}>{flight.departure_time}</strong> • Arr: <strong>{flight.arrival_time}</strong>
                       </div>
+
+                      {flight.delay_reason && (isDelayedOrRescheduled || isFlightCancelled) && (
+                        <div style={{
+                          marginTop: '6px',
+                          display: 'inline-block',
+                          padding: '4px 10px',
+                          borderRadius: '8px',
+                          backgroundColor: statusMeta.bg,
+                          color: statusMeta.color,
+                          fontSize: '0.78rem',
+                          fontWeight: '700',
+                        }}>
+                          ℹ️ Reason: {flight.delay_reason}
+                        </div>
+                      )}
                     </div>
 
                     <div style={{ textAlign: 'right' }}>
-                      {!isPast && flight.pricing?.badge && (
+                      {!isPast && !isFlightCancelled && flight.pricing?.badge && (
                         <span
                           style={{
                             display: 'inline-block',
@@ -1362,31 +1414,33 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                             {formatPrice(flight.pricing.base_price)}
                           </span>
                         )}
-                        <div style={{ fontSize: '1.45rem', fontWeight: '900', color: isPast ? palette.textSecondary : palette.priceAccent }}>
+                        <div style={{ fontSize: '1.45rem', fontWeight: '900', color: isPast || isFlightCancelled ? palette.textSecondary : palette.priceAccent }}>
                           {formatPrice(getEconomyPrice(flight))}
                         </div>
                       </div>
 
-                      <div style={{ fontSize: '0.8rem', marginBottom: '10px', color: isPast ? '#94a3b8' : Number(flight.available_seats) <= 5 ? '#ef4444' : '#10b981', fontWeight: '700' }}>
-                        {isPast ? 'Completed Flight' : `${flight.available_seats} Seats Left`}
+                      <div style={{ fontSize: '0.8rem', marginBottom: '10px', color: isPast ? '#94a3b8' : isFlightCancelled ? '#ef4444' : Number(flight.available_seats) <= 5 ? '#ef4444' : '#10b981', fontWeight: '700' }}>
+                        {isPast ? 'Completed Flight' : isFlightCancelled ? 'Flight Cancelled' : `${flight.available_seats} Seats Left`}
                       </div>
                       <button
                         type="button"
-                        disabled={isPast || Number(flight.available_seats) <= 0}
+                        disabled={isPast || isFlightCancelled || Number(flight.available_seats) <= 0}
                         onClick={() => openSeatModal(flight)}
                         style={{
                           padding: '10px 20px',
                           borderRadius: '10px',
                           border: 'none',
-                          background: isPast || Number(flight.available_seats) <= 0
+                          background: isPast || isFlightCancelled || Number(flight.available_seats) <= 0
                             ? '#64748b'
                             : 'linear-gradient(135deg, #0284c7, #0ea5e9)',
                           color: '#fff',
                           fontWeight: '700',
-                          cursor: isPast || Number(flight.available_seats) <= 0 ? 'not-allowed' : 'pointer',
+                          cursor: isPast || isFlightCancelled || Number(flight.available_seats) <= 0 ? 'not-allowed' : 'pointer',
                         }}
                       >
-                        {isPast
+                        {isFlightCancelled
+                          ? 'Cancelled'
+                          : isPast
                           ? 'Departed (History)'
                           : Number(flight.available_seats) <= 0
                           ? 'Sold Out'
@@ -1419,6 +1473,9 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
               {myBookings.map((booking) => {
                 const isHolding = booking.status === 'cancel_requested';
                 const isCancelled = booking.status === 'cancelled';
+                const flightStatus = (booking.flight?.status || 'on_time').toLowerCase();
+                const statusMeta = getFlightStatusMeta(flightStatus);
+                const isFlightAffected = ['delayed', 'rescheduled', 'cancelled'].includes(flightStatus);
 
                 return (
                   <div
@@ -1428,6 +1485,8 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                         ? '1.5px solid #f59e0b'
                         : isCancelled
                         ? '1px solid rgba(239, 68, 68, 0.45)'
+                        : isFlightAffected
+                        ? statusMeta.border
                         : palette.cardBorder,
                       backgroundColor: isHolding
                         ? isLight
@@ -1443,7 +1502,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                     }}
                   >
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
                         <span style={{ fontWeight: '800', fontSize: '1rem', color: palette.headingAccent }}>
                           PNR: {booking.booking_reference}
                         </span>
@@ -1461,15 +1520,55 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                             ✓ CONFIRMED
                           </span>
                         )}
+
+                        {/* Live Flight Status Badge on User Ticket */}
+                        {isFlightAffected && (
+                          <span style={{
+                            padding: '4px 11px',
+                            borderRadius: '999px',
+                            fontSize: '0.74rem',
+                            fontWeight: '800',
+                            backgroundColor: statusMeta.bg,
+                            color: statusMeta.color,
+                            border: statusMeta.border,
+                          }}>
+                            {statusMeta.icon} FLIGHT {statusMeta.label}
+                          </span>
+                        )}
                       </div>
 
                       <div style={{ fontSize: '1.05rem', fontWeight: '700' }}>
                         {booking.flight?.origin} ➔ {booking.flight?.destination} ({booking.flight?.flight_number})
                       </div>
+
                       <div style={{ fontSize: '0.84rem', color: palette.textSecondary, marginTop: '4px', lineHeight: '1.5', wordBreak: 'break-word' }}>
                         Passenger: <strong>{booking.passenger_name}</strong>
-                        {booking.passport_nid ? ` • ID: ${booking.passport_nid}` : ''} • Seats: <strong>{booking.seat_numbers}</strong> • Dep: <strong>{booking.flight?.departure_time}</strong>
+                        {booking.passport_nid ? ` • ID: ${booking.passport_nid}` : ''} • Seats: <strong>{booking.seat_numbers}</strong> • Dep:{' '}
+                        {isFlightAffected && booking.flight?.original_departure_time && (
+                          <span style={{ textDecoration: 'line-through', opacity: 0.7, marginRight: '6px' }}>
+                            {booking.flight.original_departure_time}
+                          </span>
+                        )}
+                        <strong style={{ color: isFlightAffected ? statusMeta.color : 'inherit' }}>
+                          {booking.flight?.departure_time}
+                        </strong>
                       </div>
+
+                      {isFlightAffected && booking.flight?.delay_reason && (
+                        <div style={{
+                          marginTop: '6px',
+                          display: 'inline-block',
+                          padding: '4px 10px',
+                          borderRadius: '8px',
+                          backgroundColor: statusMeta.bg,
+                          color: statusMeta.color,
+                          fontSize: '0.78rem',
+                          fontWeight: '700',
+                        }}>
+                          ℹ️ Airline Notice: {booking.flight.delay_reason}
+                        </div>
+                      )}
+
                       {isHolding && (
                         <div style={{ fontSize: '0.8rem', color: isLight ? '#b45309' : '#fcd34d', fontWeight: '600', marginTop: '6px' }}>
                           🔒 Your refund request is currently on hold with Admin. You will receive an automatic pop-up once approved.
