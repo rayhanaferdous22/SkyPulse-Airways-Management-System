@@ -6,23 +6,17 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
-    public function up(): void
-    {
-        Schema::table('bookings', function (Blueprint $table) {
-            //
-        });
-    }
+   public function up(): void
+{
+    Schema::table('bookings', function (Blueprint $table) {
+        $table->text('reject_reason')->nullable()->after('status');
+    });
+}
 
-    /**
-     * Reverse the migrations.
-     */
-    public function down(): void
-    {
-        Schema::table('bookings', function (Blueprint $table) {
-            //
-        });
-    }
+public function down(): void
+{
+    Schema::table('bookings', function (Blueprint $table) {
+        $table->dropColumn('reject_reason');
+    });
+}
 };
