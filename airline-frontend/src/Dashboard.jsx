@@ -92,7 +92,6 @@ function getFlightStatusMeta(status) {
   }
 }
 
-// Helper: Calculate professional refund estimate based on time left & flight status
 function calculateRefundEstimate(booking) {
   const paid = Number(booking?.total_price || 0);
   const flightStatus = (booking?.flight?.status || 'on_time').toLowerCase();
@@ -125,7 +124,6 @@ function calculateRefundEstimate(booking) {
   return { paid, feePercent: 50, feeAmount: fee, refundAmount: paid - fee, policyNote: 'Less than 24h before departure (50% cancellation fee).' };
 }
 
-// Helper: Resolve actual saved refund figures (fallback to total_price for legacy rows)
 function getActualRefundBreakdown(booking) {
   const paid = Number(booking?.total_price || 0);
   const fee = Number(booking?.cancellation_fee || 0);
@@ -134,7 +132,6 @@ function getActualRefundBreakdown(booking) {
   return { paid, fee, refunded };
 }
 
-// Helper: Check if a flight booking should show active delay/reschedule/cancel alert
 function isBookingAlertActive(booking) {
   if (!booking || booking.status === 'cancelled') return false;
   const st = (booking.flight?.status || '').toLowerCase();
@@ -235,7 +232,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const getEconomyPrice = (flight) =>
     Number(flight?.pricing?.dynamic_price ?? flight?.price ?? 0);
 
-  // Helper: Sync Admin's custom business_price / first_class_price with 1.6x / 2.4x fallback
+  // Sync Admin's custom business_price / first_class_price with 1.6x / 2.4x fallback
   const getSeatPrice = (flight, seatClass) => {
     const base = getEconomyPrice(flight);
     const normalized = (seatClass || '').toLowerCase();
@@ -397,16 +394,16 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
             });
             fetchFlights({ origin, destination, date }, false);
           } else if (prevStatus === 'cancel_requested' && b.status === 'confirmed') {
+            const reasonText = b.reject_reason ? `\nReason: ${b.reject_reason}` : '';
             setStatusPopup({
               type: 'rejected',
               title: 'Cancellation Request Declined',
-              message: `Admin has declined the cancellation request for PNR ${b.booking_reference}. Your ticket remains active and confirmed.`,
+              message: `Admin has declined the cancellation request for PNR ${b.booking_reference}.${reasonText}\nYour ticket remains active and confirmed.`,
             });
           }
           prevStatusMapRef.current[b.id] = b.status;
         });
 
-        // Show popup ONLY for active (non-departed) affected flights not yet dismissed
         const alertStorageKey = `seen_flight_alerts_user_${user.id}`;
         const seenAlertKeys = JSON.parse(localStorage.getItem(alertStorageKey) || '[]');
         const affectedBooking = list.find(
@@ -1046,7 +1043,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-          {/* Flight Schedule Alert Bell */}
           {affectedFlightBookings.length > 0 && (
             <div style={{ position: 'relative' }}>
               <button
@@ -1198,7 +1194,6 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
             </div>
           )}
 
-          {/* Promo Offers Notification Bell */}
           <div style={{ position: 'relative' }}>
             <button
               type="button"
@@ -1846,6 +1841,22 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                         </div>
                       )}
 
+                      {booking.status === 'confirmed' && booking.reject_reason && (
+                        <div style={{
+                          marginTop: '6px',
+                          display: 'inline-block',
+                          padding: '4px 10px',
+                          borderRadius: '8px',
+                          backgroundColor: 'rgba(239, 68, 68, 0.14)',
+                          border: '1px solid rgba(239, 68, 68, 0.4)',
+                          color: isLight ? '#b91c1c' : '#fca5a5',
+                          fontSize: '0.78rem',
+                          fontWeight: '700',
+                        }}>
+                          ❌ Last refund request declined: {booking.reject_reason}
+                        </div>
+                      )}
+
                       {isFlightAffected && booking.flight?.delay_reason && (
                         <div style={{
                           marginTop: '6px',
@@ -1897,7 +1908,22 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                           📄 E-Ticket / Receipt
                         </button>
 
-                        {booking.status === 'confirmed' && (
+                        {booking.status === 'confirmed' && flightStatus === 'cancelled' ? (
+                          <span
+                            style={{
+                              padding: '8px 14px',
+                              borderRadius: '8px',
+                              backgroundColor: 'rgba(245, 158, 11, 0.16)',
+                              border: '1px solid #f59e0b',
+                              color: '#f59e0b',
+                              fontWeight: '700',
+                              fontSize: '0.8rem',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            ⏳ Auto-Refund Processing...
+                          </span>
+                        ) : booking.status === 'confirmed' && (
                           <button
                             type="button"
                             disabled={cancellingId === booking.id}
