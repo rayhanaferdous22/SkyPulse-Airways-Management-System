@@ -235,6 +235,23 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
   const getEconomyPrice = (flight) =>
     Number(flight?.pricing?.dynamic_price ?? flight?.price ?? 0);
 
+  // Helper: Sync Admin's custom business_price / first_class_price with 1.6x / 2.4x fallback
+  const getSeatPrice = (flight, seatClass) => {
+    const base = getEconomyPrice(flight);
+    const normalized = (seatClass || '').toLowerCase();
+    if (normalized === 'first' || normalized === 'first class') {
+      return Number(flight?.first_class_price) > 0
+        ? Number(flight.first_class_price)
+        : Math.round(base * 2.4);
+    }
+    if (normalized === 'business') {
+      return Number(flight?.business_price) > 0
+        ? Number(flight.business_price)
+        : Math.round(base * 1.6);
+    }
+    return base;
+  };
+
   const getFlightAlertKey = (booking) => {
     const f = booking.flight || {};
     return `${booking.id}_${f.status || 'on_time'}_${f.departure_time || ''}_${f.delay_reason || ''}`;
@@ -706,15 +723,10 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
 
   const calculateSeatSubtotal = () => {
     if (!selectedFlight) return 0;
-    const base = getEconomyPrice(selectedFlight);
-    const business = Math.round(base * 1.6);
-    const first = Math.round(base * 2.4);
     return selectedSeatIds.reduce((sum, id) => {
       const seat = seats.find((s) => s.id === id);
       if (!seat) return sum;
-      if (seat.class === 'first') return sum + first;
-      if (seat.class === 'business') return sum + business;
-      return sum + base;
+      return sum + getSeatPrice(selectedFlight, seat.class);
     }, 0);
   };
 
@@ -2397,10 +2409,7 @@ export default function Dashboard({ user, onUserUpdate, theme = 'dark', onLogout
                             const leftSeats = row.slice(0, 3);
                             const rightSeats = row.slice(3, 6);
                             const isBusiness = rIdx === 0;
-                            const economyLive = getEconomyPrice(selectedFlight);
-                            const rowPrice = isBusiness
-                              ? Math.round(economyLive * 1.6)
-                              : economyLive;
+                            const rowPrice = getSeatPrice(selectedFlight, isBusiness ? 'business' : 'economy');
 
                             return (
                               <div key={rIdx}>

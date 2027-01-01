@@ -67,6 +67,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
 
   // Flight Status / Delay / Reschedule / Cancel Protection Modal States
   const [statusModalFlight, setStatusModalFlight] = useState(null);
+  const [cancelFlightConfirm, setCancelFlightConfirm] = useState(null);
   const [statusSubmitting, setStatusSubmitting] = useState(false);
   const [statusForm, setStatusForm] = useState({
     status: 'delayed',
@@ -95,6 +96,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     code: '',
     type: 'percentage',
     value: '',
+    max_discount: '',
     expires_at: '',
     is_active: true,
   });
@@ -221,7 +223,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
   const menuItems = [
     { id: 'overview', icon: '📊', label: 'Executive Overview', desc: 'High-level KPIs, system alerts & daily sales trend' },
     { id: 'revenue', icon: '💰', label: 'Revenue & Reports', desc: 'Date-range financial filters, refund approvals & exports' },
-    { id: 'promos', icon: '🏷️', label: 'Promo & Discounts', desc: 'Create promo codes, set discount %, expiry & status' },
+    { id: 'promos', icon: '🏷️', label: 'Promo & Discounts', desc: 'Create promo codes, set discount %, max cap, expiry & status' },
     { id: 'flights', icon: '✈️', label: 'Flight Management', desc: 'Schedule, delay, reschedule, cancel protection & fleet exports' },
     { id: 'crew', icon: '🧑‍✈️', label: 'Flight Crew Operations', desc: 'Assign Captains & Cabin Crew with schedule overlap checks' },
     { id: 'network', icon: '🌍', label: 'Airports & Routes', desc: 'Register, edit or delete airports and monitor active corridors' },
@@ -348,19 +350,21 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
   };
 
   const handleCancelFlightAndRefund = async () => {
-    if (!statusModalFlight) return;
+    if (!cancelFlightConfirm) return;
     const reason = statusForm.delay_reason.trim() || 'Operational cancellation by airline';
 
     setStatusSubmitting(true);
     try {
-      const res = await api.post(`/admin/flights/${statusModalFlight.id}/cancel-and-refund`, {
+      const res = await api.post(`/admin/flights/${cancelFlightConfirm.id}/cancel-and-refund`, {
         delay_reason: reason,
       });
       showToast('success', res.data?.message || 'Flight cancelled and all active bookings auto-refunded.');
+      setCancelFlightConfirm(null);
       setStatusModalFlight(null);
       await fetchAllData(false);
     } catch (err) {
       showToast('error', err.response?.data?.message || 'Failed to cancel flight and refund bookings.');
+      setCancelFlightConfirm(null);
     } finally {
       setStatusSubmitting(false);
     }
@@ -836,6 +840,10 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
       code: promoForm.code.trim().toUpperCase(),
       type: promoForm.type,
       value: Number(promoForm.value || 0),
+      max_discount:
+        promoForm.max_discount !== '' && promoForm.max_discount !== null
+          ? Number(promoForm.max_discount)
+          : null,
       expires_at: promoForm.expires_at || null,
       is_active: Boolean(promoForm.is_active),
     };
@@ -863,6 +871,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
         code: '',
         type: 'percentage',
         value: '',
+        max_discount: '',
         expires_at: '',
         is_active: true,
       });
@@ -878,6 +887,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
       code: promo.code || '',
       type: promo.type || 'percentage',
       value: promo.value ?? '',
+      max_discount: promo.max_discount ?? '',
       expires_at: promo.expires_at ? promo.expires_at.slice(0, 10) : '',
       is_active: Boolean(promo.is_active),
     });
@@ -1702,14 +1712,27 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                         />
                       </div>
                     </div>
-                    <div>
-                      <label style={{ fontSize: '0.76rem', opacity: 0.75 }}>Expiry Date</label>
-                      <input
-                        type="date"
-                        value={promoForm.expires_at}
-                        onChange={(e) => setPromoForm({ ...promoForm, expires_at: e.target.value })}
-                        style={inputStyle}
-                      />
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                      <div>
+                        <label style={{ fontSize: '0.76rem', opacity: 0.75 }}>Max Discount Cap (৳, Optional)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="e.g., 1500"
+                          value={promoForm.max_discount}
+                          onChange={(e) => setPromoForm({ ...promoForm, max_discount: e.target.value })}
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '0.76rem', opacity: 0.75 }}>Expiry Date</label>
+                        <input
+                          type="date"
+                          value={promoForm.expires_at}
+                          onChange={(e) => setPromoForm({ ...promoForm, expires_at: e.target.value })}
+                          style={inputStyle}
+                        />
+                      </div>
                     </div>
                     <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.86rem', cursor: 'pointer' }}>
                       <input
@@ -1728,7 +1751,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                           type="button"
                           onClick={() => {
                             setEditingPromoId(null);
-                            setPromoForm({ code: '', type: 'percentage', value: '', expires_at: '', is_active: true });
+                            setPromoForm({ code: '', type: 'percentage', value: '', max_discount: '', expires_at: '', is_active: true });
                           }}
                           style={{ padding: '9px 14px', borderRadius: '10px', border: '1px solid #64748b', background: 'transparent', color: 'inherit', cursor: 'pointer' }}
                         >
@@ -1780,6 +1803,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                             </div>
                             <div style={{ fontSize: '0.8rem', opacity: 0.78, marginTop: '3px' }}>
                               {p.type === 'percentage' ? `${p.value}% Off Total Bill` : `৳${p.value} Flat Off`}
+                              {p.max_discount ? ` • Up to ৳${Number(p.max_discount).toLocaleString()}` : ''}
                               {p.expires_at ? ` • Expires: ${p.expires_at}` : ''}
                             </div>
                           </div>
@@ -2558,7 +2582,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                 <button
                   type="button"
                   disabled={statusSubmitting}
-                  onClick={handleCancelFlightAndRefund}
+                  onClick={() => setCancelFlightConfirm(statusModalFlight)}
                   style={{
                     width: '100%',
                     padding: '10px 14px',
@@ -2572,6 +2596,66 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                   }}
                 >
                   {statusSubmitting ? 'Processing...' : 'Cancel Flight & Auto-Refund All'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* IN-APP CONFIRMATION MODAL FOR CANCEL FLIGHT & AUTO-REFUND ALL */}
+      {cancelFlightConfirm &&
+        createPortal(
+          <div
+            onClick={() => !statusSubmitting && setCancelFlightConfirm(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(4, 12, 24, 0.82)',
+              backdropFilter: 'blur(6px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+              zIndex: 100005,
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                ...cardStyle,
+                width: '100%',
+                maxWidth: '440px',
+                background: isLight ? '#ffffff' : '#0b192c',
+                border: '2px solid #ef4444',
+                boxShadow: '0 25px 60px rgba(0, 0, 0, 0.75)',
+                color: isLight ? '#0f172a' : '#f8fafc',
+                textAlign: 'center',
+              }}
+            >
+              <div style={{ fontSize: '2.2rem', marginBottom: '8px' }}>🚨</div>
+              <h3 style={{ margin: '0 0 8px', color: '#ef4444' }}>
+                Cancel Flight {cancelFlightConfirm.flight_number} & Refund All?
+              </h3>
+              <p style={{ fontSize: '0.88rem', lineHeight: '1.5', opacity: 0.9, margin: '0 0 18px' }}>
+                Are you sure you want to cancel <strong>{cancelFlightConfirm.flight_number}</strong> ({cancelFlightConfirm.origin} &rarr; {cancelFlightConfirm.destination})? This will automatically initiate refunds for all active confirmed bookings and restore their seats.
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'center', gap: '10px' }}>
+                <button
+                  type="button"
+                  disabled={statusSubmitting}
+                  onClick={() => setCancelFlightConfirm(null)}
+                  style={{ padding: '9px 16px', borderRadius: '10px', border: '1px solid #64748b', background: 'transparent', color: 'inherit', fontWeight: '700', cursor: 'pointer' }}
+                >
+                  Keep Flight
+                </button>
+                <button
+                  type="button"
+                  disabled={statusSubmitting}
+                  onClick={handleCancelFlightAndRefund}
+                  style={{ padding: '9px 18px', borderRadius: '10px', border: 'none', background: '#ef4444', color: '#fff', fontWeight: '800', cursor: 'pointer' }}
+                >
+                  {statusSubmitting ? 'Cancelling...' : 'Yes, Cancel & Refund All'}
                 </button>
               </div>
             </div>
