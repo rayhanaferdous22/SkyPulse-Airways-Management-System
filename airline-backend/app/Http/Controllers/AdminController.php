@@ -504,18 +504,24 @@ class AdminController extends Controller
     }
 
     /**
-     * 9. Reject Refund Request -> Keeps booking confirmed & resets refund fields
+     * 9. Reject Refund Request -> Keeps booking confirmed, saves reject_reason & resets refund fields
      */
-    public function rejectRefund($id)
+    public function rejectRefund(Request $request, $id)
     {
         $booking = Booking::find($id);
         if (!$booking) {
             return response()->json(['status' => false, 'message' => 'Booking not found.'], 404);
         }
 
+        $reason = trim((string) $request->input('reason', 'Declined by Admin.'));
+        if ($reason === '') {
+            $reason = 'Declined by Admin.';
+        }
+
         $booking->update([
             'status'           => 'confirmed',
             'payment_status'   => 'paid',
+            'reject_reason'    => $reason,
             'cancel_reason'    => null,
             'cancellation_fee' => 0,
             'refunded_amount'  => 0,
@@ -525,6 +531,7 @@ class AdminController extends Controller
         return response()->json([
             'status'  => true,
             'message' => "Cancellation request rejected for PNR {$booking->booking_reference}. Ticket remains confirmed.",
+            'booking' => $booking->fresh(),
         ]);
     }
 
