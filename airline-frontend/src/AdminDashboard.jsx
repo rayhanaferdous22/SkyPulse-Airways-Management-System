@@ -18,8 +18,10 @@ function getRefundBreakdown(booking) {
 export default function AdminDashboard({ user, theme = 'dark' }) {
   const isLight = theme === 'light';
 
-  // Live Google Sheet URL (replace with your actual Google Sheet link)
-  const LIVE_GOOGLE_SHEET_URL = 'https://docs.google.com/spreadsheets/d/1v_QkBxuA8CNDYAZ0O0eNdatTo58Il3PRysQdOMhirDs/edit?gid=0#gid=0';
+  // Live Google Sheet URL moved to .env (with fallback to avoid breaking if .env isn't set yet)
+  const LIVE_GOOGLE_SHEET_URL =
+    import.meta.env.VITE_GOOGLE_SHEET_URL ||
+    'https://docs.google.com/spreadsheets/d/1v_QkBxuA8CNDYAZ0O0eNdatTo58Il3PRysQdOMhirDs/edit?gid=0#gid=0';
 
   // Active Sidebar Segment
   const [activeSegment, setActiveSegment] = useState('overview');
@@ -44,6 +46,16 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
       setTimeout(() => setToast({ type: '', text: '' }), 4500);
     }
   };
+
+  // Refund Reject Reason Modal States
+  const [rejectModalBooking, setRejectModalBooking] = useState(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectSubmitting, setRejectSubmitting] = useState(false);
+
+  // Pagination States
+  const ITEMS_PER_PAGE = 10;
+  const [flightPage, setFlightPage] = useState(1);
+  const [bookingPage, setBookingPage] = useState(1);
 
   // Flight Modal, Delete Confirmation Modal & Search States
   const [flightSearch, setFlightSearch] = useState('');
@@ -171,6 +183,15 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     return () => clearInterval(pollInterval);
   }, []);
 
+  // Reset pagination when search/filters change
+  useEffect(() => {
+    setFlightPage(1);
+  }, [flightSearch, flightScheduleFilter]);
+
+  useEffect(() => {
+    setBookingPage(1);
+  }, [bookingFilter, bookingSearch, manifestFlightFilter]);
+
   // Build dynamic city/airport list
   const availableLocations = useMemo(() => {
     const locSet = new Set([
@@ -279,6 +300,13 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     });
   }, [flights, flightSearch, flightScheduleFilter, todayStart]);
 
+  const totalFlightPages = Math.max(1, Math.ceil(filteredFlights.length / ITEMS_PER_PAGE));
+  const paginatedFlights = useMemo(() => {
+    const safePage = Math.min(flightPage, totalFlightPages);
+    const start = (safePage - 1) * ITEMS_PER_PAGE;
+    return filteredFlights.slice(start, start + ITEMS_PER_PAGE);
+  }, [filteredFlights, flightPage, totalFlightPages]);
+
   const filteredBookings = useMemo(() => {
     return bookings.filter((b) => {
       const matchesStatus = bookingFilter === 'all' || b.status === bookingFilter;
@@ -294,6 +322,13 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
       return matchesStatus && matchesFlight && matchesQuery;
     });
   }, [bookings, bookingFilter, manifestFlightFilter, bookingSearch]);
+
+  const totalBookingPages = Math.max(1, Math.ceil(filteredBookings.length / ITEMS_PER_PAGE));
+  const paginatedBookings = useMemo(() => {
+    const safePage = Math.min(bookingPage, totalBookingPages);
+    const start = (safePage - 1) * ITEMS_PER_PAGE;
+    return filteredBookings.slice(start, start + ITEMS_PER_PAGE);
+  }, [filteredBookings, bookingPage, totalBookingPages]);
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.toLowerCase();
@@ -641,7 +676,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     }
   };
 
-  // REFUND APPROVAL & REJECTION WORKFLOW
+  // REFUND APPROVAL & REJECTION WORKFLOW (WITH REASON MODAL)
   const handleApproveRefund = async (booking) => {
     try {
       const res = await api.post(`/admin/bookings/${booking.id}/approve-refund`);
@@ -652,13 +687,29 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     }
   };
 
-  const handleRejectRefund = async (booking) => {
+  const openRejectModal = (booking) => {
+    setRejectReason('');
+    setRejectModalBooking(booking);
+  };
+
+  const handleConfirmRejectRefund = async (e) => {
+    e.preventDefault();
+    if (!rejectModalBooking) return;
+    const finalReason = rejectReason.trim() || 'Declined by Admin.';
+    setRejectSubmitting(true);
+
     try {
-      const res = await api.post(`/admin/bookings/${booking.id}/reject-refund`);
+      const res = await api.post(`/admin/bookings/${rejectModalBooking.id}/reject-refund`, {
+        reason: finalReason,
+      });
       showToast('success', res.data?.message || 'Cancellation request rejected.');
+      setRejectModalBooking(null);
+      setRejectReason('');
       fetchAllData(false);
     } catch (err) {
       showToast('error', err.response?.data?.message || 'Failed to reject request.');
+    } finally {
+      setRejectSubmitting(false);
     }
   };
 
@@ -1456,7 +1507,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                                         </button>
                                         <button
                                           type="button"
-                                          onClick={() => handleRejectRefund(b)}
+                                          onClick={() => openRejectModal(b)}
                                           style={{
                                             padding: '6px 11px',
                                             borderRadius: '8px',
@@ -1964,7 +2015,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                         </tr>
                       </thead>
                       <tbody>
-                        {filteredFlights.map((f) => {
+                        {paginatedFlights.map((f) => {
                           const eco = Number(f.price || 0);
                           const bus = Number(f.business_price || Math.round(eco * 1.6));
                           const fst = Number(f.first_class_price || Math.round(eco * 2.4));
@@ -2131,6 +2182,33 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                       </tbody>
                     </table>
                   </div>
+
+                  {/* Flight Table Pagination */}
+                  {totalFlightPages > 1 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '14px', paddingTop: '12px', borderTop: '1px solid rgba(148,163,184,0.16)' }}>
+                      <span style={{ fontSize: '0.82rem', opacity: 0.75 }}>
+                        Page {Math.min(flightPage, totalFlightPages)} of {totalFlightPages} ({filteredFlights.length} flights)
+                      </span>
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <button
+                          type="button"
+                          disabled={flightPage <= 1}
+                          onClick={() => setFlightPage((p) => Math.max(1, p - 1))}
+                          style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid rgba(148,163,184,0.4)', background: 'transparent', color: 'inherit', cursor: flightPage <= 1 ? 'not-allowed' : 'pointer', opacity: flightPage <= 1 ? 0.5 : 1, fontSize: '0.8rem', fontWeight: '600' }}
+                        >
+                          ← Prev
+                        </button>
+                        <button
+                          type="button"
+                          disabled={flightPage >= totalFlightPages}
+                          onClick={() => setFlightPage((p) => Math.min(totalFlightPages, p + 1))}
+                          style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid rgba(148,163,184,0.4)', background: 'transparent', color: 'inherit', cursor: flightPage >= totalFlightPages ? 'not-allowed' : 'pointer', opacity: flightPage >= totalFlightPages ? 0.5 : 1, fontSize: '0.8rem', fontWeight: '600' }}
+                        >
+                          Next →
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -2331,7 +2409,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredBookings.map((b) => (
+                      {paginatedBookings.map((b) => (
                         <tr key={b.id} style={{ borderBottom: '1px solid rgba(148,163,184,0.12)' }}>
                           <td style={{ padding: '12px 8px', fontWeight: '700' }}>{b.booking_reference}</td>
                           <td style={{ padding: '12px 8px' }}>{b.passenger_name || b.user?.name || 'Passenger'}</td>
@@ -2408,6 +2486,33 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                     </tbody>
                   </table>
                 </div>
+
+                {/* Booking Table Pagination */}
+                {totalBookingPages > 1 && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '14px', paddingTop: '12px', borderTop: '1px solid rgba(148,163,184,0.16)' }}>
+                    <span style={{ fontSize: '0.82rem', opacity: 0.75 }}>
+                      Page {Math.min(bookingPage, totalBookingPages)} of {totalBookingPages} ({filteredBookings.length} bookings)
+                    </span>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <button
+                        type="button"
+                        disabled={bookingPage <= 1}
+                        onClick={() => setBookingPage((p) => Math.max(1, p - 1))}
+                        style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid rgba(148,163,184,0.4)', background: 'transparent', color: 'inherit', cursor: bookingPage <= 1 ? 'not-allowed' : 'pointer', opacity: bookingPage <= 1 ? 0.5 : 1, fontSize: '0.8rem', fontWeight: '600' }}
+                      >
+                        ← Prev
+                      </button>
+                      <button
+                        type="button"
+                        disabled={bookingPage >= totalBookingPages}
+                        onClick={() => setBookingPage((p) => Math.min(totalBookingPages, p + 1))}
+                        style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid rgba(148,163,184,0.4)', background: 'transparent', color: 'inherit', cursor: bookingPage >= totalBookingPages ? 'not-allowed' : 'pointer', opacity: bookingPage >= totalBookingPages ? 0.5 : 1, fontSize: '0.8rem', fontWeight: '600' }}
+                      >
+                        Next →
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -2472,6 +2577,84 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
           </>
         )}
       </section>
+
+      {/* MODAL: REJECT REFUND REASON */}
+      {rejectModalBooking &&
+        createPortal(
+          <div
+            onClick={() => !rejectSubmitting && setRejectModalBooking(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(4, 12, 24, 0.78)',
+              backdropFilter: 'blur(6px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+              zIndex: 100006,
+            }}
+          >
+            <form
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleConfirmRejectRefund}
+              style={{
+                ...cardStyle,
+                width: '100%',
+                maxWidth: '440px',
+                background: isLight ? '#ffffff' : '#0b192c',
+                border: '1.5px solid #ef4444',
+                boxShadow: '0 25px 60px rgba(0, 0, 0, 0.7)',
+                color: isLight ? '#0f172a' : '#f8fafc',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                <h3 style={{ margin: 0, color: '#ef4444' }}>✕ Reject Refund Request</h3>
+                <button
+                  type="button"
+                  onClick={() => setRejectModalBooking(null)}
+                  style={{ background: 'transparent', border: 'none', color: 'inherit', fontSize: '1.1rem', cursor: 'pointer' }}
+                >
+                  ✕
+                </button>
+              </div>
+              <p style={{ margin: '0 0 12px', fontSize: '0.84rem', opacity: 0.85 }}>
+                PNR: <strong>{rejectModalBooking.booking_reference}</strong> • Passenger:{' '}
+                <strong>{rejectModalBooking.passenger_name || rejectModalBooking.user?.name || 'Passenger'}</strong>
+              </p>
+
+              <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: '700', marginBottom: '6px' }}>
+                Reason for Rejection (shown to passenger)
+              </label>
+              <textarea
+                rows={3}
+                placeholder="e.g., Flight is within 2 hours, non-refundable under policy."
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                style={{ ...inputStyle, resize: 'vertical', marginBottom: '16px' }}
+              />
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                <button
+                  type="button"
+                  disabled={rejectSubmitting}
+                  onClick={() => setRejectModalBooking(null)}
+                  style={{ padding: '8px 14px', borderRadius: '8px', border: '1px solid #64748b', background: 'transparent', color: 'inherit', cursor: 'pointer', fontWeight: '600' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={rejectSubmitting}
+                  style={{ padding: '8px 16px', borderRadius: '8px', border: 'none', background: '#ef4444', color: '#fff', cursor: rejectSubmitting ? 'wait' : 'pointer', fontWeight: '700' }}
+                >
+                  {rejectSubmitting ? 'Rejecting...' : 'Confirm Reject'}
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body
+        )}
 
       {/* MODAL: FLIGHT STATUS, DELAY, RESCHEDULE & CANCEL PROTECTION */}
       {statusModalFlight &&
