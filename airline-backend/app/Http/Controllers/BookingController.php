@@ -125,30 +125,86 @@ class BookingController extends Controller
             'payment_account'   => 'nullable|string|max:100',
         ]);
 
-        // Failed transaction check & logging (before DB transaction)
-        $paymentAccount = trim((string) ($validated['payment_account'] ?? ''));
+        // Failed transaction check & logging (Card & Mobile Banking)
+        $paymentMethod = strtolower(trim((string) ($validated['payment_method'] ?? '')));
+        $paymentAccount = trim((string) (
+            $validated['payment_account']
+            ?? $request->input('account_number')
+            ?? $request->input('card_number')
+            ?? ''
+        ));
+        $digitsOnly = preg_replace('/\D/', '', $paymentAccount);
+        $isCard = str_contains($paymentMethod, 'card')
+            || str_contains($paymentMethod, 'visa')
+            || str_contains($paymentMethod, 'master');
 
-        if (
-            $request->boolean('simulate_fail') ||
-            strtolower($paymentAccount) === 'fail' ||
+        $errorCode = null;
+        $failureReason = null;
+
+        if ($request->boolean('simulate_fail') || strtolower($paymentAccount) === 'fail') {
+            $errorCode = $isCard ? 'CARD_DECLINED' : 'PAYMENT_DECLINED';
+            $failureReason = 'Payment declined by gateway (Simulated Failure).';
+        } elseif ($isCard && strlen($digitsOnly) >= 4 && str_ends_with($digitsOnly, '0002')) {
+            $errorCode = 'INSUFFICIENT_FUNDS';
+            $failureReason = 'Card declined due to insufficient funds.';
+        } elseif ($isCard && strlen($digitsOnly) >= 4 && str_ends_with($digitsOnly, '0004')) {
+            $errorCode = 'EXPIRED_CARD';
+            $failureReason = 'Card has expired. Please use another card.';
+        } elseif ($isCard && strlen($digitsOnly) >= 4 && str_ends_with($digitsOnly, '0005')) {
+            $errorCode = 'INVALID_CVC';
+            $failureReason = 'Invalid CVV/CVC security code.';
+        } elseif (
+            $paymentAccount === '01000000000' ||
+            str_contains($paymentAccount, '0000') ||
             (strlen($paymentAccount) > 0 && strlen($paymentAccount) < 6)
         ) {
-            $seatNumbers = Seat::whereIn('id', $validated['seat_ids'])
-                ->where('flight_id', $validated['flight_id'])
-                ->pluck('seat_number')
-                ->implode(', ');
+            $errorCode = $isCard ? 'CARD_DECLINED' : 'PAYMENT_DECLINED';
+            $failureReason = 'Invalid or blocked account/card details.';
+        }
 
-            $failureReason = 'Payment declined! Insufficient funds or invalid account details.';
+        if ($errorCode !== null) {
+            $selectedSeats = Seat::whereIn('id', $validated['seat_ids'])
+                ->where('flight_id', $validated['flight_id'])
+                ->get();
+
+            $seatNumbers = $selectedSeats->pluck('seat_number')->implode(', ');
+
+            // Security: Card number mask kore sudhu last 4 digit save koro
+            $maskedAccount = $paymentAccount ?: null;
+            if ($isCard && strlen($digitsOnly) >= 4) {
+                $maskedAccount = '**** **** **** ' . substr($digitsOnly, -4);
+            }
+
+            // Frontend attempted_amount na pathale server-side calculate koro
+            $attemptedAmount = (float) $request->input('attempted_amount', 0);
+            if ($attemptedAmount <= 0) {
+                $flight = Flight::find($validated['flight_id']);
+                if ($flight) {
+                    $pricingService = new DynamicPricingService();
+                    $pricing = $pricingService->calculatePrice(
+                        (float) $flight->price,
+                        (int) ($flight->total_seats ?? 24),
+                        (int) $flight->available_seats,
+                        $flight->departure_time
+                    );
+                    $ecoPrice = (float) $pricing['dynamic_price'];
+                    $busPrice = round($ecoPrice * 1.6, 2);
+                    foreach ($selectedSeats as $s) {
+                        $attemptedAmount += ($s->class === 'business') ? $busPrice : $ecoPrice;
+                    }
+                    $attemptedAmount += (float) ($validated['baggage_fee'] ?? 0);
+                }
+            }
 
             FailedTransaction::create([
                 'user_id'          => $validated['user_id'],
                 'flight_id'        => $validated['flight_id'],
                 'passenger_name'   => $validated['passenger_name'],
                 'seat_numbers'     => $seatNumbers,
-                'attempted_amount' => (float) ($request->input('attempted_amount', 0)),
+                'attempted_amount' => round($attemptedAmount, 2),
                 'payment_method'   => $validated['payment_method'],
-                'payment_account'  => $paymentAccount ?: null,
-                'error_code'       => 'PAYMENT_DECLINED',
+                'payment_account'  => $maskedAccount,
+                'error_code'       => $errorCode,
                 'failure_reason'   => $failureReason,
             ]);
 
@@ -160,7 +216,7 @@ class BookingController extends Controller
             return response()->json([
                 'status'     => false,
                 'message'    => $failureReason . ' Your selected seat(s) have been released.',
-                'error_code' => 'PAYMENT_DECLINED',
+                'error_code' => $errorCode,
             ], 402);
         }
 
