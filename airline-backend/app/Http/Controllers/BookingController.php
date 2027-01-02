@@ -7,11 +7,10 @@ use App\Models\Flight;
 use App\Models\PromoCode;
 use App\Models\Seat;
 use App\Services\DynamicPricingService;
+use App\Services\GoogleSheetService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class BookingController extends Controller
@@ -125,7 +124,7 @@ class BookingController extends Controller
             'payment_account'   => 'nullable|string|max:100',
         ]);
 
-        return DB::transaction(function () use ($validated) {
+        $result = DB::transaction(function () use ($validated) {
             $flight = Flight::lockForUpdate()->findOrFail($validated['flight_id']);
             $seats = Seat::whereIn('id', $validated['seat_ids'])
                 ->where('flight_id', $flight->id)
@@ -133,18 +132,22 @@ class BookingController extends Controller
                 ->get();
 
             if ($seats->count() !== count($validated['seat_ids'])) {
-                return response()->json([
-                    'status'  => false,
-                    'message' => 'Invalid seat selection.',
-                ], 422);
+                return [
+                    'error' => response()->json([
+                        'status'  => false,
+                        'message' => 'Invalid seat selection.',
+                    ], 422),
+                ];
             }
 
             foreach ($seats as $seat) {
                 if ($seat->status === 'booked') {
-                    return response()->json([
-                        'status'  => false,
-                        'message' => "Seat {$seat->seat_number} was just booked by someone else.",
-                    ], 409);
+                    return [
+                        'error' => response()->json([
+                            'status'  => false,
+                            'message' => "Seat {$seat->seat_number} was just booked by someone else.",
+                        ], 409),
+                    ];
                 }
             }
 
@@ -222,16 +225,25 @@ class BookingController extends Controller
 
             $flight->decrement('available_seats', $seats->count());
 
-            // Auto-sync booking to Google Sheet (non-blocking if URL is set)
-            $this->syncBookingToGoogleSheet($booking->load('flight'));
-
-            return response()->json([
-                'status'  => true,
-                'message' => 'Payment verified and booking confirmed!',
+            return [
                 'booking' => $booking,
                 'pricing' => $pricing,
-            ], 201);
+            ];
         });
+
+        if (isset($result['error'])) {
+            return $result['error'];
+        }
+
+        // DB commit hoye jawar por Google Sheet-e sync
+        GoogleSheetService::syncBooking($result['booking']->fresh(['flight', 'user']));
+
+        return response()->json([
+            'status'  => true,
+            'message' => 'Payment verified and booking confirmed!',
+            'booking' => $result['booking'],
+            'pricing' => $result['pricing'],
+        ], 201);
     }
 
     // Submit cancellation & tiered refund request for Admin approval (server-side verified)
@@ -296,6 +308,9 @@ class BookingController extends Controller
             'refund_reference' => $refundReference,
         ]);
 
+        // Cancel request-o Google Sheet-e sync hobe
+        GoogleSheetService::syncBooking($booking->fresh(['flight', 'user']));
+
         return response()->json([
             'status'           => true,
             'message'          => 'Cancellation & refund request submitted. Awaiting Admin approval.',
@@ -319,39 +334,5 @@ class BookingController extends Controller
             'status'   => true,
             'bookings' => $bookings,
         ]);
-    }
-
-    // Send confirmed booking row to Google Sheet via Apps Script Web App
-    private function syncBookingToGoogleSheet(Booking $booking): void
-    {
-        $webhookUrl = env('GOOGLE_SHEET_WEBHOOK_URL');
-        if (empty($webhookUrl)) {
-            Log::warning('Google Sheet sync skipped: GOOGLE_SHEET_WEBHOOK_URL is empty.');
-            return;
-        }
-
-        try {
-            $response = Http::withoutVerifying()
-                ->timeout(10)
-                ->post($webhookUrl, [
-                    'booking_reference' => $booking->booking_reference,
-                    'passenger_name'    => $booking->passenger_name,
-                    'flight_number'     => $booking->flight->flight_number ?? 'N/A',
-                    'route'             => ($booking->flight->origin ?? '') . ' -> ' . ($booking->flight->destination ?? ''),
-                    'seat_numbers'      => $booking->seat_numbers,
-                    'payment_method'    => $booking->payment_method,
-                    'promo_code'        => $booking->promo_code ?? 'None',
-                    'discount_amount'   => (float) ($booking->discount_amount ?? 0),
-                    'status'            => strtoupper($booking->status),
-                    'booking_date'      => now()->toDateTimeString(),
-                    'total_price'       => (float) $booking->total_price,
-                ]);
-
-            if ($response->failed()) {
-                Log::warning('Google Sheet sync HTTP error: ' . $response->status() . ' - ' . $response->body());
-            }
-        } catch (\Throwable $e) {
-            Log::warning('Google Sheet sync failed: ' . $e->getMessage());
-        }
     }
 }
