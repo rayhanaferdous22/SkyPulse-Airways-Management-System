@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Booking;
+use App\Models\FailedTransaction;
 use App\Models\Flight;
 use App\Models\PromoCode;
 use App\Models\Seat;
@@ -12,7 +13,6 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use App\Models\FailedTransaction;
 
 class BookingController extends Controller
 {
@@ -124,6 +124,45 @@ class BookingController extends Controller
             'payment_method'    => 'required|string|max:50',
             'payment_account'   => 'nullable|string|max:100',
         ]);
+
+        // Failed transaction check & logging (before DB transaction)
+        $paymentAccount = trim((string) ($validated['payment_account'] ?? ''));
+
+        if (
+            $request->boolean('simulate_fail') ||
+            strtolower($paymentAccount) === 'fail' ||
+            (strlen($paymentAccount) > 0 && strlen($paymentAccount) < 6)
+        ) {
+            $seatNumbers = Seat::whereIn('id', $validated['seat_ids'])
+                ->where('flight_id', $validated['flight_id'])
+                ->pluck('seat_number')
+                ->implode(', ');
+
+            $failureReason = 'Payment declined! Insufficient funds or invalid account details.';
+
+            FailedTransaction::create([
+                'user_id'          => $validated['user_id'],
+                'flight_id'        => $validated['flight_id'],
+                'passenger_name'   => $validated['passenger_name'],
+                'seat_numbers'     => $seatNumbers,
+                'attempted_amount' => (float) ($request->input('attempted_amount', 0)),
+                'payment_method'   => $validated['payment_method'],
+                'payment_account'  => $paymentAccount ?: null,
+                'error_code'       => 'PAYMENT_DECLINED',
+                'failure_reason'   => $failureReason,
+            ]);
+
+            Seat::whereIn('id', $validated['seat_ids'])
+                ->where('flight_id', $validated['flight_id'])
+                ->where('status', 'locked')
+                ->update(['status' => 'available', 'locked_until' => null]);
+
+            return response()->json([
+                'status'     => false,
+                'message'    => $failureReason . ' Your selected seat(s) have been released.',
+                'error_code' => 'PAYMENT_DECLINED',
+            ], 402);
+        }
 
         $result = DB::transaction(function () use ($validated) {
             $flight = Flight::lockForUpdate()->findOrFail($validated['flight_id']);
