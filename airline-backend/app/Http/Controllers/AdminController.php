@@ -7,6 +7,7 @@ use App\Models\Booking;
 use App\Models\Flight;
 use App\Models\Seat;
 use App\Models\User;
+use App\Services\GoogleSheetService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -329,8 +330,9 @@ class AdminController extends Controller
 
         $refundedCount = 0;
         $refundedTotal = 0.0;
+        $syncedBookings = [];
 
-        DB::transaction(function () use ($flight, $reason, &$refundedCount, &$refundedTotal) {
+        DB::transaction(function () use ($flight, $reason, &$refundedCount, &$refundedTotal, &$syncedBookings) {
             $activeBookings = Booking::where('flight_id', $flight->id)
                 ->whereIn('status', ['confirmed', 'cancel_requested'])
                 ->get();
@@ -348,6 +350,7 @@ class AdminController extends Controller
                     'refunded_amount'  => (float) $booking->total_price,
                     'refund_reference' => $refundRef,
                 ]);
+                $syncedBookings[] = $booking->fresh();
             }
 
             Seat::where('flight_id', $flight->id)->update([
@@ -361,6 +364,10 @@ class AdminController extends Controller
                 'available_seats' => 24,
             ]);
         });
+
+        foreach ($syncedBookings as $booking) {
+            GoogleSheetService::syncBooking($booking);
+        }
 
         return response()->json([
             'status'         => true,
@@ -494,6 +501,8 @@ class AdminController extends Controller
             ]);
         });
 
+        GoogleSheetService::syncBooking($booking->fresh());
+
         return response()->json([
             'status'           => true,
             'message'          => "Refund approved for PNR {$booking->booking_reference} (Ref: {$refundRef}, Refunded: ৳" . number_format($refundedAmount, 2) . ", Fee: ৳" . number_format($cancellationFee, 2) . "). Seats restored.",
@@ -527,6 +536,8 @@ class AdminController extends Controller
             'refunded_amount'  => 0,
             'refund_reference' => null,
         ]);
+
+        GoogleSheetService::syncBooking($booking->fresh());
 
         return response()->json([
             'status'  => true,
