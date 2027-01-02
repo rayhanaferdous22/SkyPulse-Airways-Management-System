@@ -234,6 +234,9 @@ Route::get('/admin/bookings', [AdminController::class, 'getBookings']);
 Route::post('/admin/bookings/{id}/approve-refund', [AdminController::class, 'approveRefund']);
 Route::post('/admin/bookings/{id}/reject-refund', [AdminController::class, 'rejectRefund']);
 
+// Failed Payment Transactions Audit Log
+Route::get('/admin/failed-transactions', [AdminController::class, 'getFailedTransactions']);
+
 Route::get('/admin/users', [AdminController::class, 'getUsers']);
 Route::post('/admin/users/{id}/toggle-role', [AdminController::class, 'toggleUserRole']);
 Route::patch('/admin/users/{id}/role', [AdminController::class, 'toggleUserRole']);
