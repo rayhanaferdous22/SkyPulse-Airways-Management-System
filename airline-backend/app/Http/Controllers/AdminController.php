@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Airport;
 use App\Models\Booking;
+use App\Models\FailedTransaction;
 use App\Models\Flight;
 use App\Models\Seat;
 use App\Models\User;
@@ -572,6 +573,21 @@ class AdminController extends Controller
             'status'  => true,
             'message' => "User role updated to {$newRole}.",
             'user'    => $user,
+        ]);
+    }
+
+    /**
+     * 11. List All Failed Payment Transactions
+     */
+    public function getFailedTransactions()
+    {
+        $transactions = FailedTransaction::with(['user', 'flight'])
+            ->orderBy('created_at', 'desc')
+            ->get();
+
+        return response()->json([
+            'status'              => true,
+            'failed_transactions' => $transactions,
         ]);
     }
 }
