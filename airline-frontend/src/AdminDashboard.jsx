@@ -33,6 +33,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
   const [airports, setAirports] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [users, setUsers] = useState([]);
+  const [failedTransactions, setFailedTransactions] = useState([]);
 
   // Feedback Banner & Live Refund Pop-up States
   const [toast, setToast] = useState({ type: '', text: '' });
@@ -128,13 +129,14 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
   const fetchAllData = async (showLoader = true) => {
     if (showLoader) setLoading(true);
     try {
-      const [analyticsRes, flightsRes, airportsRes, bookingsRes, usersRes, promoRes] = await Promise.all([
+      const [analyticsRes, flightsRes, airportsRes, bookingsRes, usersRes, promoRes, failedRes] = await Promise.all([
         api.get('/admin/analytics').catch(() => ({ data: {} })),
         api.get('/admin/flights').catch(() => ({ data: [] })),
         api.get('/airports').catch(() => ({ data: [] })),
         api.get('/admin/bookings').catch(() => ({ data: [] })),
         api.get('/admin/users').catch(() => ({ data: [] })),
         api.get('/admin/promos').catch(() => null),
+        api.get('/admin/failed-transactions').catch(() => ({ data: [] })),
       ]);
 
       const latestBookings = Array.isArray(bookingsRes.data)
@@ -158,6 +160,11 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
       setAirports(Array.isArray(airportsRes.data) ? airportsRes.data : airportsRes.data?.airports || []);
       setBookings(latestBookings);
       setUsers(Array.isArray(usersRes.data) ? usersRes.data : usersRes.data?.users || []);
+      setFailedTransactions(
+        Array.isArray(failedRes.data)
+          ? failedRes.data
+          : failedRes.data?.failed_transactions || []
+      );
 
       if (promoRes?.data) {
         const list = Array.isArray(promoRes.data) ? promoRes.data : promoRes.data.promos || [];
@@ -249,6 +256,7 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
     { id: 'crew', icon: '🧑‍✈️', label: 'Flight Crew Operations', desc: 'Assign Captains & Cabin Crew with schedule overlap checks' },
     { id: 'network', icon: '🌍', label: 'Airports & Routes', desc: 'Register, edit or delete airports and monitor active corridors' },
     { id: 'bookings', icon: '🎫', label: 'Booking Operations', desc: 'Track PNRs, passenger details, payment methods & manifests' },
+    { id: 'failed', icon: '🚫', label: 'Failed Transactions', desc: 'Audit log of declined payments & released seats' },
     { id: 'users', icon: '👥', label: 'User & Role Control', desc: 'Manage passenger accounts and admin permissions' },
   ];
 
@@ -1097,6 +1105,8 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                   ? pendingRefunds.length
                   : item.id === 'flights'
                   ? lowSeatFlights.length
+                  : item.id === 'failed'
+                  ? failedTransactions.length
                   : 0;
 
               return (
@@ -2511,6 +2521,91 @@ export default function AdminDashboard({ user, theme = 'dark' }) {
                         Next →
                       </button>
                     </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* SEGMENT: FAILED TRANSACTIONS AUDIT LOG */}
+            {activeSegment === 'failed' && (
+              <div style={cardStyle}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '1.05rem' }}>
+                      🚫 Failed Payment Attempts ({failedTransactions.length})
+                    </h3>
+                    <div style={{ fontSize: '0.8rem', opacity: 0.7, marginTop: '3px' }}>
+                      All declined payment attempts are logged here and locked seats are automatically released.
+                    </div>
+                  </div>
+                </div>
+
+                {failedTransactions.length === 0 ? (
+                  <p style={{ opacity: 0.7, fontSize: '0.9rem', margin: 0 }}>
+                    No failed transactions recorded yet. 🎉
+                  </p>
+                ) : (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.86rem' }}>
+                      <thead>
+                        <tr style={{ textAlign: 'left', borderBottom: '1px solid rgba(148,163,184,0.25)' }}>
+                          <th style={{ padding: '10px 8px' }}>Date & Time</th>
+                          <th style={{ padding: '10px 8px' }}>Passenger</th>
+                          <th style={{ padding: '10px 8px' }}>Flight & Seats</th>
+                          <th style={{ padding: '10px 8px' }}>Method / Account</th>
+                          <th style={{ padding: '10px 8px' }}>Attempted Amount</th>
+                          <th style={{ padding: '10px 8px' }}>Error Code</th>
+                          <th style={{ padding: '10px 8px' }}>Failure Reason</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {failedTransactions.map((ft) => (
+                          <tr key={ft.id} style={{ borderBottom: '1px solid rgba(148,163,184,0.12)' }}>
+                            <td style={{ padding: '10px 8px', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
+                              {ft.created_at ? new Date(ft.created_at).toLocaleString() : 'N/A'}
+                            </td>
+                            <td style={{ padding: '10px 8px' }}>
+                              <div style={{ fontWeight: '700' }}>{ft.passenger_name || ft.user?.name || 'Guest'}</div>
+                              {ft.user?.email && (
+                                <div style={{ fontSize: '0.74rem', opacity: 0.7 }}>{ft.user.email}</div>
+                              )}
+                            </td>
+                            <td style={{ padding: '10px 8px' }}>
+                              <div style={{ fontWeight: '600' }}>{ft.flight?.flight_number || 'N/A'}</div>
+                              <div style={{ fontSize: '0.74rem', opacity: 0.75 }}>Seats: {ft.seat_numbers || '—'}</div>
+                            </td>
+                            <td style={{ padding: '10px 8px' }}>
+                              <div>{ft.payment_method || 'Card'}</div>
+                              {ft.payment_account && (
+                                <div style={{ fontSize: '0.74rem', fontFamily: 'monospace', opacity: 0.75 }}>
+                                  {ft.payment_account}
+                                </div>
+                              )}
+                            </td>
+                            <td style={{ padding: '10px 8px', fontWeight: '700', color: '#f43f5e' }}>
+                              ৳{Number(ft.attempted_amount || 0).toLocaleString()}
+                            </td>
+                            <td style={{ padding: '10px 8px' }}>
+                              <span
+                                style={{
+                                  padding: '3px 9px',
+                                  borderRadius: '999px',
+                                  fontSize: '0.72rem',
+                                  fontWeight: '700',
+                                  background: 'rgba(239, 68, 68, 0.18)',
+                                  color: '#ef4444',
+                                }}
+                              >
+                                {ft.error_code || 'PAYMENT_DECLINED'}
+                              </span>
+                            </td>
+                            <td style={{ padding: '10px 8px', fontSize: '0.8rem', opacity: 0.85, maxWidth: '240px' }}>
+                              {ft.failure_reason || 'Declined by gateway'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 )}
               </div>
