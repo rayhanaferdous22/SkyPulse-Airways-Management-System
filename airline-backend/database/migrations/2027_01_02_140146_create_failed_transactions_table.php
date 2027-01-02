@@ -6,22 +6,20 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
-    public function up(): void
-    {
-        Schema::create('failed_transactions', function (Blueprint $table) {
-            $table->id();
-            $table->timestamps();
-        });
-    }
-
-    /**
-     * Reverse the migrations.
-     */
-    public function down(): void
-    {
-        Schema::dropIfExists('failed_transactions');
-    }
+   public function up(): void
+{
+    Schema::create('failed_transactions', function (Blueprint $table) {
+        $table->id();
+        $table->foreignId('user_id')->nullable()->constrained()->nullOnDelete();
+        $table->foreignId('flight_id')->nullable()->constrained()->nullOnDelete();
+        $table->string('passenger_name')->nullable();
+        $table->string('seat_numbers')->nullable();
+        $table->decimal('attempted_amount', 10, 2)->default(0);
+        $table->string('payment_method', 50)->nullable();
+        $table->string('payment_account', 100)->nullable();
+        $table->string('error_code', 50)->default('PAYMENT_DECLINED');
+        $table->string('failure_reason')->nullable();
+        $table->timestamps();
+    });
+}
 };
